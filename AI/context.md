@@ -79,6 +79,24 @@
 
 ---
 
+### Session 5 — December 1, 2026
+**Goal:** Reframe the six-part series from "code audit" to **learning posts** — the production-grade code stays as the lesson, the "here's what's wrong with the project" framing goes.
+
+**Why:** the first version read as a teardown of the author's own sample app (`## Improve #1…`, `## Bug #1…`, "what the project gets wrong", "dissect", "audit"). The content was right; the narrative was wrong for a blog that teaches.
+
+**What changed (6 files rewritten in place, 2,344 → ~2,500 lines):**
+1. Deleted all **36 `## Improve #N`** and **4 `## Bug #N`** headings — every section is now named after the concept (`Modules: @Provides vs @Binds`, `The cancellation trap`, `Back-stack semantics`).
+2. The sample app is now the **starting point**, not the defendant: "the version you get from the tutorial" → "the version I ship", no `what the project gets wrong`, no reviewer vocabulary (`smell`/`audit`/`dissect`/`dead code`).
+3. Every post opens with **`## What you'll learn`** (4–6 bullets) and closes with **`## Try it`** (4 exercises) before the checklist.
+4. Frontmatter descriptions rewritten — posts 11–13 previously advertised "dead state" and "bugs hiding in a real project".
+5. Section order fixed for teaching: concept → minimal version → production version → tests → exercises (e.g. Paging's mental model now comes first; MVVM's three buckets open the post).
+
+**Guard rails verified:** `grep '^## Improve #|^## Bug #'` → 0 across all six; `What you'll learn` / `Try it` present in 6/6; every remaining "wrong" is instructional ("get the scope rule wrong"), none refers to the sample app; `npm run build` → 16 pages; all internal links still resolve.
+
+**Git decision (user's choice):** the 7 commits from Session 4 stay as they are; this reframe lands as **one follow-up commit** — `Post series: reframed as learning posts`.
+
+---
+
 ## Current Project State
 
 ### ✅ Completed

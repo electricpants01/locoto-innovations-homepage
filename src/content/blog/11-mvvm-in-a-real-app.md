@@ -1,42 +1,72 @@
 ---
 title: "MVVM in a Real App: One Source of Truth, Events and Side Effects"
-description: "Most MVVM codebases have a ViewModel, a StateFlow and three files of scaffolding nobody wired up. Here's a real one — dead state, an empty event branch, a side-effect channel that never emits — and the version that actually works."
+description: "Learn how to structure a ViewModel that stays testable: the three buckets every piece of UI data belongs to, why a Paging flow is already your list state, sealed state machines instead of loading flags, and one-shot effects that fire exactly once."
 date: 2026-12-05
 author: "Christian Torrico"
 image: "https://images.unsplash.com/photo-1555066931-4365d14bab8c?auto=format&fit=crop&w=800&q=80"
 tags: ["Android", "MVVM", "Architecture", "Compose", "Kotlin"]
 ---
 
-MVVM is the most cargo-culted pattern in Android. Almost every project has a ViewModel, a `MutableStateFlow` and a `data class ...UiState`, and a surprising number of them have exactly that — scaffolding, with nothing wired to it.
+MVVM is the most cargo-culted pattern in Android. Almost every project has a ViewModel, a `MutableStateFlow` and a `data class ...UiState` — and a surprising number of them have exactly that, with two of the three pieces doing nothing.
 
-The app in this series is one of those projects, and I know because I wrote it. It has `UiState`, `Event` and `SideEffect` types. Two of the three are never used. The `UiState` has a `postList` field that no code ever fills.
+The pattern is simple; keeping it honest is the work. This post is about the rules that keep a ViewModel from drifting into a second, worse source of truth: what belongs in state, what belongs in an event, and what has to be a one-shot effect.
 
-This is Part 4 of the [Real Android series](/blog/08-hilt-in-a-real-app). We're fixing `PostListViewModel` and `PostDetailViewModel` — and, more usefully, defining when a piece of data belongs in state, in an event, or in an effect. If you want the theory first, [Clean Architecture in Android](/blog/02-clean-architecture-android) covers where the ViewModel sits in the layers.
+Part 4 of the [Real Android series](/blog/08-hilt-in-a-real-app). The app is the same posts list with pagination and a detail screen. If you want the layering discussion first, [Clean Architecture in Android](/blog/02-clean-architecture-android) covers where the ViewModel sits.
+
+## What you'll learn
+
+- The **three buckets** — state, event, effect — and how to sort any piece of UI data into one
+- Why a `Flow<PagingData<T>>` **is** the list state, and what happens if you copy it into your own `UiState`
+- How to model a screen as a **sealed state machine** so impossible combinations can't compile
+- How to deliver one-shot effects exactly once (and why `SharedFlow` with `replay = 0` drops them)
+- What `@Immutable` actually promises Compose, and how to avoid telling it a lie
+- How to test every state transition in a plain JVM test — no emulator, no Robolectric
 
 ---
 
-## The ViewModel, as it exists
+## Three buckets: state, event, effect
+
+Every piece of data a ViewModel holds belongs in exactly one of three places. Getting this wrong is what produces double navigation, snackbars that never appear, and spinners that never stop.
+
+| Bucket | Use it for | Survives rotation | How Compose reads it | Example |
+|---|---|---|---|---|
+| **State** (`StateFlow<UiState>`) | Anything the UI *renders* | Yes | `collectAsStateWithLifecycle()` | the post, `isLoading`, the search query |
+| **Event** (`fun onX()`) | User intent, one direction | n/a | calls it | `onPostTapped`, `onRetry`, `onQueryChanged` |
+| **Effect** (`Flow<Effect>`) | Fire-once things the UI *triggers* | No (delivered once) | collected in `LaunchedEffect` | navigate, show snackbar, request permission |
+
+The two anti-patterns this kills:
+
+- **UI deciding instead of the ViewModel.** `navController.navigate()` called from inside a screen is fine for a two-screen app and untestable the moment navigation depends on a result. Prefer an effect.
+- **An effect modelled as state.** `val navigateTo: PostDto?` in the `UiState` forces the UI to "consume and clear" it — which is where double-navigation after a rotation comes from.
+
+Sorted for this app:
+
+- The post list → **state**, and with Paging the flow itself is the state
+- `onPostTapped(id)` → **event**
+- Navigation after a successful delete → **effect**
+- "Fetch failed" → **both**: an `error` in state (so it renders) *and* a snackbar effect (so the user notices)
+
+---
+
+## A first ViewModel
+
+Here's the shape almost every Android ViewModel starts with — a `StateFlow` for state, a `Channel` for effects, and a `when` over events:
 
 ```kotlin
 @HiltViewModel
 internal class PostListViewModel @Inject constructor(
-    private val postListRepository: PostListRepository,
+    private val repository: PostListRepository,
 ) : ViewModel() {
 
-    private val _postUiState = MutableStateFlow(PostListUiState())
-    val postUiState = _postUiState.asStateFlow()
+    private val _uiState = MutableStateFlow(PostListUiState())
+    val uiState = _uiState.asStateFlow()
 
-    private val _postListSideEffect = Channel<PostListSideEffect>()
-    val postListSideEffect = _postListSideEffect.receiveAsFlow()
-
-    val postListPagingData: Flow<PagingData<PostDto>> =
-        postListRepository.fetchPostsPagination().cachedIn(viewModelScope)
+    private val _effects = Channel<PostListEffect>()
+    val effects = _effects.receiveAsFlow()
 
     fun handleEvent(event: PostListEvent) {
         when (event) {
-            is PostListEvent.PostDetail -> {
-
-            }
+            is PostListEvent.PostDetail -> { /* navigate */ }
         }
     }
 }
@@ -45,71 +75,23 @@ internal data class PostListUiState(
     val isLoading: Boolean = false,
     val postList: List<PostDto> = emptyList(),
 )
-
-internal sealed interface PostListEvent {
-    data class PostDetail(val postId: Int) : PostListEvent
-}
-
-internal sealed interface PostListSideEffect {
-    data class PostDetail(val postId: Int) : PostListSideEffect
-}
 ```
 
-Read it carefully and count what actually functions: `postListPagingData` — that's it. One real thing out of five.
+Nothing here is wrong — the three buckets are present and typed. The risk is drift, and it has two classic shapes:
 
-- `_postUiState` is never updated. Nothing writes to it after the initial value, so `postList` is always `emptyList()`.
-- `handleEvent` has a single `when` branch that does nothing. The event is declared, passed nowhere, handled by nobody.
-- `_postListSideEffect` never receives an element.
-- The naming gives away the confusion: `PostListEvent.PostDetail` and `PostListSideEffect.PostDetail` are the *same shape*. If an event and an effect look identical, one of them shouldn't exist.
+**State nobody writes.** `postList` is initialised to `emptyList()` and no code ever updates `_uiState`, so the field is permanently empty while *looking* authoritative. The screen then renders it and shows nothing.
 
-And the cost lands in the screen, which renders two lists:
+**Handlers nobody wired.** `handleEvent` exists, `PostListEvent` is declared, and the `when` branch is empty — so the plumbing looks complete and does nothing. Both are invisible in review because the code compiles and the types are pretty.
 
-```kotlin
-// PostListScreen.kt — first list: the real, paginated one
-else -> LazyColumn(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    items(posts.itemCount, key = posts.itemKey { it.id }) { index -> /* cards */ }
-    /* append footer */
-}
-
-// ...and then, outside the when, a second LazyColumn
-LazyColumn(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    items(postListUiState.postList, key = { it.id }) { post -> /* the same cards again */ }
-}
-```
-
-The second one is always empty, because nothing fills `postList`. It's dead code that still occupies the layout — and depending on how the parent measures, it can sit on top of the working list and eat the taps.
+The rest of this post is how to make each bucket do real work, starting with the list.
 
 ---
 
-## The rule that prevents all of this
+## One source of truth
 
-Three buckets, and every piece of ViewModel data belongs in exactly one:
+With Paging, the `Flow<PagingData<T>>` **is** the list state: it carries items, load states and retries, and `.cachedIn(viewModelScope)` already gives it the rotation survival you'd otherwise build by hand. Adding `postList: List<PostDto>` to a `UiState` means maintaining a second copy that can only ever be wrong.
 
-| Bucket | Use it for | Survives rotation | Compose reads it | Example |
-|---|---|---|---|---|
-| **State** (`StateFlow<UiState>`) | Anything the UI *renders* | Yes | `collectAsStateWithLifecycle()` | the post, `isLoading`, the search query |
-| **Event** (`fun onX()`) | User intent, one direction | n/a | calls it | `onPostTapped`, `onRetry`, `onQueryChanged` |
-| **Effect** (`Flow<...>`) | Fire-once things the UI *triggers* | No (delivered once) | collected in `LaunchedEffect` | navigate, show snackbar, request a permission |
-
-The two anti-patterns this kills:
-
-- **An event that mutates state directly from the UI** (`navController.navigate()` inside a screen) — that's the UI deciding, not the ViewModel. Fine for a simple app; becomes untestable the moment navigation depends on a result.
-- **A side effect modelled as state** (`val navigateTo: PostDto?` in the UiState) — the UI has to "consume and clear" it, which is where double-navigation bugs come from after a rotation.
-
-Your case, sorted:
-
-- The post list → **state**, and with Paging the flow itself is the state.
-- `onPostTapped(id)` → **event**.
-- Navigation after a successful delete → **effect**.
-- "Fetch failed" → **both**: an `error` in state (so it renders) *and* a snackbar effect (so the user notices).
-
----
-
-## Improve #1 — delete the state that duplicates the paging flow
-
-The list screen has two list sources, and one of them is a lie. With Paging, the `Flow<PagingData<T>>` **is** the list state: it carries items, load states and retries, and it's already cached in `viewModelScope`. Adding `postList: List<PostDto>` to `PostListUiState` means maintaining a second copy that can only ever be wrong.
-
-So the list ViewModel loses almost everything:
+So the list ViewModel owns exactly one input and one output:
 
 ```kotlin
 @HiltViewModel
@@ -133,33 +115,17 @@ internal class PostListViewModel @Inject constructor(
 }
 ```
 
-Gone: `PostListUiState`, `PostListEvent`, `PostListSideEffect`, `handleEvent`. Left: one input, one output, one transform. The screen no longer takes `postListUiState` at all — and that's how you should measure a ViewModel: **by the number of parameters its screen needs**.
+The measurable win is the screen's signature. It goes from five parameters (state, paging, callback, modifier, viewmodel) to three (`items`, `onPostClick`, `modifier`), and every one of them is something the screen actually draws.
 
-The `debounce` + `flatMapLatest` is also why the query lives here and not in the `TextField`'s local state: typing is a stream, and streams belong in the ViewModel. We pick that thread up in [Part 5](/blog/12-coroutines-flow-in-a-real-app).
+That `debounce` + `flatMapLatest` is also why the query lives here and not in the `TextField`'s local state: typing is a stream, and streams belong in the ViewModel. [Part 5](/blog/12-coroutines-flow-in-a-real-app) covers the operators in detail.
+
+> **Rule:** if a `PagingData`, a Room `Flow` or a repository stream already carries the data, your `UiState` shouldn't copy it. Duplicate state doesn't stay in sync — it just hides which one is stale.
 
 ---
 
-## Improve #2 — a real state machine for the detail screen
+## A sealed state machine
 
-What the detail ViewModel does today:
-
-```kotlin
-fun fetchPost(postId: Int) {
-    viewModelScope.launch {
-        _postDetailUiState.update { it.copy(isLoading = true) }
-        val result = repository.fetchPost(postId).onSuccess { post ->
-            _postDetailUiState.update { it.copy(isLoading = false, post = post) }
-        }.onFailure {
-            // TODO: show snackbar
-            println("fetch failed")
-        }
-    }
-}
-```
-
-Three problems in nine lines: `println` as error handling, `isLoading` left stuck at `true` on failure (because `onFailure` never resets it), and a sentinel `PostDto(id = -1, title = "", body = "")` standing in for "no post yet".
-
-The state type is the fix. When states are mutually exclusive, model them as mutually exclusive:
+The detail screen has three mutually exclusive situations: loading, we have a post, or we have a failure. Modelled as flags, they can contradict each other — `isLoading = true` with an `error` set, or `isLoading = false` with neither post nor error.
 
 ```kotlin
 // ui/screen/detail/PostDetailUiState.kt
@@ -170,6 +136,10 @@ sealed interface PostDetailUiState {
     data class Error(val message: String, val canRetry: Boolean) : PostDetailUiState
 }
 ```
+
+Now every impossible combination is unrepresentable, and `Success` can only exist with a real post — no sentinel, no `EMPTY`, no `id = -1`.
+
+The ViewModel that drives it:
 
 ```kotlin
 @HiltViewModel
@@ -213,28 +183,25 @@ class PostDetailViewModel @Inject constructor(
         }
     }
 }
-
-sealed interface PostDetailEffect {
-    data class ShowSnackbar(val message: String) : PostDetailEffect
-    data class ReportError(val throwable: Throwable) : PostDetailEffect
-}
 ```
 
-Four things worth pointing out, because each is a bug class:
+Four things worth naming, because each one replaces a bug class:
 
-**`isLoading` and `error` can no longer contradict each other.** With a sealed type, "loading and failed at the same time" is unrepresentable. That whole family of UI glitches disappears at compile time.
+**`isLoading` and `error` can't contradict.** The state is one of three things, not a bag of booleans — so the spinner-that-never-stops bug is a type error, not a runtime one.
 
-**The `println` became a typed effect.** `ShowSnackbar` is something a test can assert on; a log line is not. `ReportError` is kept separate from `ShowSnackbar` on purpose — telemetry and user messaging have different audiences and different policies.
+**`canRetry` is part of the state.** A 404 and a 500 need different buttons, and that decision belongs in the ViewModel where it's testable, not in the composable.
 
-**Private `_uiState`, private `_effects`.** The project exposed `val _postDetailSideEffect = Channel<...>()` publicly. That doesn't leak a mutable flow, but it does invite `viewModel._postDetailSideEffect.send(...)` from a screen. A leading underscore means private everywhere in Kotlin — make it private.
+**The state starts at `Loading`.** No "empty success" placeholder means the first frame is honest.
 
-**The state starts as `Loading`, never as an empty success.** No sentinel, no `EMPTY`, no `id = -1`. `Success` can only exist with a real post.
+**Every `ApiResult` branch is handled.** The exhaustive `when` is the compiler doing your error handling review: add a new failure case and it stops building until you decide what the UI does.
+
+Note also that `_uiState` and `_effects` are `private`. A public `_`-prefixed field invites `viewModel._effects.send(...)` from a screen, which is exactly the leak the underscore convention is meant to signal.
 
 ---
 
-## Improve #3 — consume the effect once, at the edge
+## One-shot effects, consumed once
 
-A `Channel` is only half of a side effect; the other half is consuming it exactly once. That belongs at the screen boundary, in `LaunchedEffect`:
+A `Channel` is only half of an effect; the other half is consuming it exactly once, at the screen boundary:
 
 ```kotlin
 // PostDetailNavigation.kt
@@ -262,20 +229,26 @@ composable<PostDetailNavigation> {
 }
 ```
 
-Why `Channel` and not `SharedFlow`? A `Channel` with `receiveAsFlow()` delivers each element to exactly one collector and **holds** it until someone takes it. A `SharedFlow` with `replay = 0` drops anything emitted while the screen is in the background — which is exactly how you get "the snackbar for the failed request never appeared". If you prefer `SharedFlow`, use `replay = 1` with `onBufferOverflow = BufferOverflow.DROP_OLDEST` and accept that a rotation replays the last effect.
+Why `Channel(BUFFERED)` and not `SharedFlow`? A channel with `receiveAsFlow()` delivers each element to exactly one collector and **holds** it until someone takes it. A `SharedFlow` with `replay = 0` drops anything emitted while the screen is in the background — which is exactly how you get "the snackbar for the failed request never appeared". If you prefer `SharedFlow`, use `replay = 1` with `onBufferOverflow = BufferOverflow.DROP_OLDEST` and accept that a rotation replays the last effect.
 
-And look at the screen signature: `PostDetailScreen(uiState, onRetry)`. No `navController`, no `viewModel` — a pure function of state plus one lambda, which is what makes it previewable and screenshot-testable.
+The `BUFFERED` capacity matters too: the default `RENDEZVOUS` channel suspends the *sender* until a collector takes the value, which means a ViewModel coroutine stalls mid-transition waiting on UI that may never come back.
+
+Two more patterns from that snippet:
+
+**`onRetry = viewModel::load`** — the screen receives a function, not a ViewModel. `PostDetailScreen(uiState, onRetry)` is a pure function of state plus one lambda, which is what makes it previewable and screenshot-testable.
+
+**`LaunchedEffect(viewModel)`** — keyed on the ViewModel so the collector restarts only when the ViewModel changes, not on every recomposition.
 
 ---
 
-## Improve #4 — `@Immutable` is not decoration
+## `@Immutable` is a promise, not decoration
 
-Both state types above are annotated. Compose treats a class as *stable* if its `val` properties are stable; `List<T>` is not, because a `List` could be an `ArrayList` someone mutates later. An unstable parameter makes the whole composable **unskippable**: every parent recomposition re-executes it, even when nothing changed.
+Compose treats a class as *stable* if all its `val` properties are stable. `List<T>` is **not** stable — a `List` could be an `ArrayList` someone mutates later — and an unstable parameter makes the whole composable unskippable: every parent recomposition re-executes it even when nothing changed.
 
-Three ways to earn stability back, in order of preference:
+Three ways to earn stability back:
 
 ```kotlin
-// 1. Annotate when you know the class is immutable by construction
+// 1. Annotate when the class is immutable by construction
 @Immutable
 data class PostDetailUiState(val post: PostDto, val relatedIds: List<Int>)
 
@@ -283,7 +256,7 @@ data class PostDetailUiState(val post: PostDto, val relatedIds: List<Int>)
 @Immutable
 data class PostListUiState(val posts: ImmutableList<PostDto>)   // kotlinx.collections.immutable
 
-// 3. Make the lambda parameters stable too
+// 3. Keep lambda parameters stable too
 @Composable
 fun PostListScreen(
     uiState: PostListUiState,     // stable
@@ -291,13 +264,13 @@ fun PostListScreen(
 )
 ```
 
-The rule that matters: `@Immutable` is a *promise*. Put it on a class with a `var` or a mutable list and you've told Compose a lie, which shows up as stale UI that doesn't update — the worst possible failure mode. When in doubt, use `@Stable` on a class with observable behavior, `@Immutable` only on genuine value types.
+The part that bites: `@Immutable` is a **promise**. Put it on a class with a `var` or a mutable list and you've told Compose a lie, which shows up as stale UI that doesn't update — the worst failure mode, because there's no crash and no log. When in doubt, use `@Stable` for a class with observable behaviour and reserve `@Immutable` for genuine value types.
 
 ---
 
-## Improve #5 — the ViewModel test you can actually write
+## Testing the ViewModel
 
-The reason `println` and `navController.navigate()` in a screen are expensive is that neither can be asserted on. Everything above is testable in plain JVM Kotlin — no emulator, no Robolectric:
+The payoff for everything above is that the whole screen becomes assertable in a plain JVM test:
 
 ```kotlin
 class PostDetailViewModelTest {
@@ -343,23 +316,30 @@ class PostDetailViewModelTest {
 }
 ```
 
-Two things to notice. `SavedStateHandle(mapOf("postId" to 1))` — because the ViewModel reads the route itself (Part 1), it needs no Compose to construct. And `vm.effects.toList(...)` collects the channel into a list, which is the only way to assert "an effect was emitted exactly once".
+Two details worth noticing. `SavedStateHandle(mapOf("postId" to 1))` works because the ViewModel reads the route itself (Part 1) — no Compose needed to construct it. And `vm.effects.toList(...)` collects the channel into a list, which is the only way to assert "an effect was emitted exactly once" rather than "eventually something happened".
 
-If your ViewModel still takes its `postId` from a `LaunchedEffect`, both tests become instrumented tests. That's the real cost of the pattern, and it's why I moved the argument into `SavedStateHandle`.
+If a ViewModel takes its argument from a `LaunchedEffect` instead, both tests become instrumented tests. That's the real cost of the pattern.
 
 ---
+
+## Try it
+
+1. **Delete a flag.** Take any `isLoading` / `error` / `data` trio in your codebase and rewrite it as a sealed state. Count how many `if` statements disappear.
+2. **Find duplicate state.** Grep for a `UiState` field whose value also arrives from a `Flow` or a `PagingData`. Remove the copy and let the flow be the only source.
+3. **Break an effect.** Swap `Channel(BUFFERED)` for `MutableSharedFlow()` with `replay = 0`, navigate away before the failure resolves, and watch the snackbar vanish.
+4. **Write the two tests.** One for `Loading → Success`, one asserting the emitted effect. If either needs an emulator, something in the ViewModel is still touching the UI.
 
 ## The checklist I run on every ViewModel
 
 1. **One source of truth.** If a `PagingData` or a Room `Flow` already carries the data, the `UiState` doesn't copy it.
-2. **Mutually exclusive states are sealed.** `Loading` / `Success(data)` / `Error(message, canRetry)` beats `isLoading + error + data` every time.
+2. **Mutually exclusive states are sealed.** `Loading` / `Success(data)` / `Error(message, canRetry)` beats `isLoading + error + data`.
 3. **No sentinels.** `data: T?` or a sealed state — never `T.EMPTY` with a fake id.
 4. **Events go in, effects come out.** `fun onX()` for intent; `Flow<Effect>` for navigate/snackbar/telemetry.
 5. **`_state` is private, `state` is public and read-only** (`asStateFlow()`, not `MutableStateFlow`).
 6. **`Channel(BUFFERED)` + `receiveAsFlow()`** for one-shot effects, consumed in exactly one `LaunchedEffect`.
 7. **No `println`, no `TODO()`, no empty `when` branches.** An unimplemented branch is a silent bug with a comment.
-8. **Arguments from `SavedStateHandle.toRoute()`**, so the ViewModel needs no Compose to construct.
+8. **Arguments from `SavedStateHandle.toRoute()`**, so the ViewModel is constructible without Compose.
 9. **UI state is `@Immutable`** and holds no mutable lists.
 10. **A JVM test per state transition**, plus one asserting the emitted effect.
 
-Next: [Part 5 — Coroutines & Flow in a Real App](/blog/12-coroutines-flow-in-a-real-app), where the `catch (e: Exception)` sitting under every repository in this project finally gets dealt with.
+Next: [Part 5 — Coroutines & Flow in a Real App](/blog/12-coroutines-flow-in-a-real-app), where `launch`, `debounce` and cancellation get the same treatment.

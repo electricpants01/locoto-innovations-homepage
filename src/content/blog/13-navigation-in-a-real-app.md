@@ -1,6 +1,6 @@
 ---
 title: "Navigation in a Real App: Type-Safe Routes Without Leaking the Controller"
-description: "Type-safe routes are the easy half of Compose Navigation. The hard half is who owns the NavController, what happens on process death, and why passing it into every screen makes your app untestable. A real app, refactored."
+description: "Learn how to own a Compose navigation graph: type-safe routes, hoisting the NavHost out of the Activity, screens that take lambdas instead of a NavController, arguments that survive process death, back-stack semantics, deep links and back-stack tests."
 date: 2026-12-07
 author: "Christian Torrico"
 image: "https://images.unsplash.com/photo-1524661135-423995f22d0b?auto=format&fit=crop&w=800&q=80"
@@ -9,89 +9,70 @@ tags: ["Android", "Navigation", "Compose", "Architecture", "Kotlin"]
 
 Navigation is the part of a Compose app that ages worst. Type-safe routes killed the string-formatting era ("`user/{userId}/detail?tab={tab}`", plus the three `Uri.encode` calls you forgot), but they didn't touch the architectural question underneath: **who owns the back stack, and how does a screen get a user action out of itself without knowing where it's going?**
 
-The last part of the [Real Android series](/blog/08-hilt-in-a-real-app). This project is in better shape here than anywhere else — it's already on type-safe routes. What it gets wrong is ownership.
+The last part of the [Real Android series](/blog/08-hilt-in-a-real-app). By now the app has a Hilt graph, a typed network layer, Paging, ViewModels that own their state and coroutines that cancel properly. Navigation is what wires those screens together — and it's the layer most likely to leak the framework into your feature code.
+
+## What you'll learn
+
+- Why `@Serializable` routes are the foundation, and what `composable<T>` + `toRoute<T>()` replace
+- How to **hoist the graph** into an `AppNavHost` composable so it can be tested and previewed
+- Why screens should take `onX: () -> Unit` lambdas instead of a `NavController`
+- How to get route arguments into a ViewModel so they survive **process death**
+- The four **back-stack patterns** that cover almost every navigation call
+- How typed **deep links** fall out of your route definitions for free
+- When a **nested graph** starts paying for itself
+- How to test the back stack with `TestNavHostController`
 
 ---
 
-## The code, as it exists
+## Type-safe routes: the foundation
 
-```kotlin
-// MainActivity.kt
-@AndroidEntryPoint
-class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        setContent {
-            TestDaggerHiltTheme {
-                val navController = rememberNavController()
-                NavHost(
-                    navController = navController,
-                    startDestination = PostListNavigation
-                ) {
-                    postListScreen(navController = navController)
-                    postDetailScreen(navController = navController)
-                }
-            }
-        }
-    }
-}
-```
+Everything else in this post depends on routes being types. Two destinations are enough to show the shape:
 
 ```kotlin
 // ui/screen/list/PostListNavigation.kt
 @Serializable
 data object PostListNavigation
 
-fun NavController.navigateToPostListNavigation(navOptions: NavOptions? = null) {
-    navigate(PostListNavigation, navOptions = navOptions)
-}
-
-fun NavGraphBuilder.postListScreen(navController: NavController) {
-    composable<PostListNavigation> { backStackEntry ->
-        val postListViewModel: PostListViewModel = hiltViewModel()
-        val postListUiState by postListViewModel.postUiState.collectAsStateWithLifecycle()
-
-        Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-            PostListScreen(
-                modifier = Modifier.padding(innerPadding),
-                postListUiState = postListUiState,
-                postListPagingData = postListViewModel.postListPagingData,
-                onPostTapped = { postId -> navController.navigateToPostDetail(postId = postId) }
-            )
-        }
-    }
-}
-```
-
-```kotlin
 // ui/screen/detail/PostDetailNavigation.kt
 @Serializable
 data class PostDetailNavigation(val postId: Int)
+```
 
-fun NavController.navigateToPostDetail(postId: Int, navOptions: NavOptions? = null) {
-    navigate(PostDetailNavigation(postId = postId), navOptions)
+A `data object` for a destination with no arguments, a `data class` when it has them. Then the graph is built from those types instead of strings:
+
+```kotlin
+NavHost(navController = navController, startDestination = PostListNavigation) {
+    composable<PostListNavigation> { /* screen */ }
+    composable<PostDetailNavigation> { /* screen */ }
 }
+```
 
+and the argument is read from the back-stack entry with `toRoute<T>()`:
+
+```kotlin
 fun NavGraphBuilder.postDetailScreen(navController: NavController) {
-    composable<PostDetailNavigation>() { backStackEntry ->
-        val route = backStackEntry.toRoute<PostDetailNavigation>()
-        val viewmodel: PostDetailViewModel = hiltViewModel()
-        /* LaunchedEffect { viewmodel.handleEvent(InitContent(route.postId)) } */
-        /* Scaffold { PostDetailScreen(...) } */
+    composable<PostDetailNavigation> { backStackEntry ->
+        val route = backStackEntry.toRoute<PostDetailNavigation>()   // typed, no parsing
+        // route.postId is an Int, checked at compile time
     }
 }
 ```
 
-**What's genuinely good** and worth copying: `@Serializable data object PostListNavigation` as the start destination, `composable<PostDetailNavigation>` instead of `composable("detail/{id}")`, `toRoute<T>()` inside the destination instead of parsing `backStackEntry.arguments`, and `navigate(PostDetailNavigation(postId))` with no string concatenation. That's the modern correct shape, and most codebases are still a major version behind it.
+Three things this buys you, all of which used to be manual work:
 
-**What's wrong** is everything around it: the controller is passed *into* every destination builder, each destination builds its own `Scaffold`, and `MainActivity` is the composition root.
+| Old string routes | Type-safe routes |
+|---|---|
+| `"detail/$postId"` + `Uri.encode` | `PostDetailNavigation(postId)` |
+| `arguments?.getString("id")` | `toRoute<PostDetailNavigation>().postId` |
+| A typo becomes a runtime crash | A typo doesn't compile |
+
+`startDestination` accepts the route *instance or type* — `PostListNavigation` here, not `"postList"` — and Navigation serializes it for you. That's the reason the rest of this post can talk about "owning the graph" as a composable-shaped problem rather than a string-handling one.
 
 ---
 
-## Improve #1 — hoist the graph out of the Activity
+## Own the graph: `AppNavHost`
 
-`MainActivity` should know two things: apply the theme, host the graph. Nothing about destinations.
+The graph should be a composable that takes a controller, not a block of code inside an Activity's `onCreate`:
 
 ```kotlin
 // ui/navigation/AppNavHost.kt
@@ -128,9 +109,9 @@ class MainActivity : ComponentActivity() {
 }
 ```
 
-Beyond tidiness: a graph defined inside an Activity can only be tested in an Activity. Once it's a composable taking a `NavHostController`, a `TestNavHostController` can drive it in an instrumentation test.
+`MainActivity` now knows two things — the theme and the graph — and nothing about destinations. The reason this matters beyond tidiness: a graph defined inside an Activity can only be tested in an Activity. Once it's a composable taking a `NavHostController`, a `TestNavHostController` can drive it, and the whole navigation layer becomes testable.
 
-While you're here, fix the duplicated scaffolding. Both destinations call `Scaffold`, which means nested scaffolds the moment you add a shared top bar or a bottom bar. One scaffold at the graph level:
+While you're here, put the **`Scaffold` at the graph level** so you don't nest one per destination:
 
 ```kotlin
 @Composable
@@ -151,35 +132,23 @@ fun AppNavHost(
 }
 ```
 
-Progressively, the top bar belongs here too — driven by the current destination, not by each screen.
+One scaffold means one place for a top bar, a snackbar host or a bottom bar that applies to every destination. Two scaffolds produce double insets and a snackbar that shows up in the wrong place — a bug that's annoying to diagnose because the layout looks *almost* right.
 
 ---
 
-## Improve #2 — screens take lambdas, not the `NavController`
+## Screens take lambdas, not the controller
 
-This is the change that cascades through the codebase:
-
-```kotlin
-fun NavGraphBuilder.postListScreen(navController: NavController) { ... }
-```
-
-Passing the controller in means the destination builder — and therefore the screen's API — knows about navigation. Every screen can then navigate anywhere, and nothing stops a "detail" screen from pushing the list onto itself. It also makes `PostListScreen` impossible to preview: its lambda captures a controller that doesn't exist in a preview.
-
-Pass *what the screen can do*, not the tool it uses:
+The destination builder needs the `NavController`; the screen does not. Keeping those two apart is the difference between a feature that can be previewed and one that can't:
 
 ```kotlin
-// ui/screen/list/PostListRoute.kt
+// ui/screen/list/PostListRoute.kt — the only file that knows about navigation
 @Composable
 fun PostListRoute(
     onPostClick: (Int) -> Unit,
     viewModel: PostListViewModel = hiltViewModel(),
 ) {
     val items = viewModel.posts.collectAsLazyPagingItems()
-
-    PostListScreen(
-        items = items,
-        onPostClick = onPostClick,
-    )
+    PostListScreen(items = items, onPostClick = onPostClick)
 }
 ```
 
@@ -193,7 +162,7 @@ fun PostListScreen(
 ) { /* no NavController import in this file */ }
 ```
 
-And the graph maps intent to destination:
+And the graph maps intent to destination in one place:
 
 ```kotlin
 fun NavGraphBuilder.postListScreen(navController: NavController) {
@@ -207,26 +176,32 @@ fun NavGraphBuilder.postListScreen(navController: NavController) {
 
 The rule I check in review: **`grep -r "NavController" app/src/main/java/**/screen` returns nothing.** Imports are a dependency graph, and this one keeps features from depending on routing.
 
-Notice `postListUiState` also vanished from the screen's parameters — that was the dead state from [Part 4](/blog/11-mvvm-in-a-real-app). Screens with two parameters instead of five are what you get after fixing the ViewModel first.
+Three concrete things this buys:
 
----
+- **Previews work.** `PostListScreen(items = fakePagingItems, onPostClick = {})` renders in `@Preview`; a screen that captures a `NavController` cannot.
+- **Screens can't push themselves.** A "detail" screen exposing an `onBack` lambda can't navigate to the detail screen again. The API is the constraint.
+- **Screenshot tests don't need the graph.** You render the composable, not the app.
 
-## Improve #3 — arguments belong to the ViewModel, not the composable
+## Arguments belong to the ViewModel
 
-The project does this:
+There are two ways to get a route argument into a ViewModel, and they behave differently on process death.
+
+The one in most tutorials passes it from the composable:
 
 ```kotlin
-composable<PostDetailNavigation>() { backStackEntry ->
+composable<PostDetailNavigation> { backStackEntry ->
     val route = backStackEntry.toRoute<PostDetailNavigation>()
-    val viewmodel: PostDetailViewModel = hiltViewModel()
+    val viewModel: PostDetailViewModel = hiltViewModel()
+
     LaunchedEffect(Unit) {
-        viewmodel.handleEvent(PostDetailEvent.InitContent(postId = route.postId))
+        viewModel.handleEvent(PostDetailEvent.InitContent(postId = route.postId))
     }
+}
 ```
 
-It works, and it has two hidden costs:
+It works, and the problem shows up after the system kills your process and restores the back stack: the destination recomposes, `LaunchedEffect(Unit)` fires again, and anything you'd accumulated in the ViewModel — page 4 of a list, a half-written comment — is gone, because it lived in memory rather than in saved state.
 
-**Process death.** After the system kills the process and restores the back stack, the destination recomposes and `LaunchedEffect(Unit)` fires again — refetching. Usually fine. But anything *already in state* (page 4 of the list, a draft comment) is gone, because it lived in the ViewModel and not in `SavedStateHandle`. Reading the argument in the ViewModel constructor means the ViewModel is created *with* its argument, from the saved state, in the right order.
+Reading the argument in the constructor fixes the ordering, because the ViewModel is created *with* its argument, restored from `SavedStateHandle`:
 
 ```kotlin
 @HiltViewModel
@@ -241,15 +216,15 @@ class PostDetailViewModel @Inject constructor(
 }
 ```
 
-**Testability.** `SavedStateHandle(mapOf("postId" to 1))` builds the ViewModel in a unit test. A `LaunchedEffect` makes it an instrumentation test.
+The screen collapses to `composable<PostDetailNavigation> { PostDetailRoute(...) }` with no init dance — and the ViewModel becomes constructible in a plain JVM test with `SavedStateHandle(mapOf("postId" to 1))`, which is what [Part 4](/blog/11-mvvm-in-a-real-app) relies on.
 
-One constraint that catches people out: type-safe arguments must be types `Bundle` can hold — primitives, `String`, `Parcelable`, `Serializable`, enums and `List` of those. A custom class needs `@Parcelize`. If you find yourself wanting to pass a `PostDto` through the route, the id is the route and the repository is the source of truth — otherwise you've made the route a cache with no invalidation.
+One constraint that catches people out: type-safe arguments must be types a `Bundle` can hold — primitives, `String`, `Parcelable`, `Serializable`, enums, and `List` of those. A custom class needs `@Parcelize`. And if you're tempted to pass a whole `PostDto` through a route, pass its id instead: the repository is the source of truth, otherwise the route becomes a cache with no invalidation.
 
 ---
 
-## Improve #4 — be explicit about back-stack semantics
+## Back-stack semantics
 
-`navigate(PostDetailNavigation(postId), navOptions)` — with a `NavOptions` parameter nobody passes — is the signature in this project. The default behaviour is "push and grow", which is right for a detail screen and wrong for almost everything else. The four patterns I use:
+Navigation's default behaviour is "push and grow", which is right for a detail screen and wrong for almost everything else. Four patterns cover nearly every call:
 
 | Intent | Call |
 |---|---|
@@ -258,9 +233,9 @@ One constraint that catches people out: type-safe arguments must be types `Bundl
 | Replace (login → home, no way back) | `navigate(Home) { popUpTo<Login> { inclusive = true } }` |
 | Tab switch (keep each tab's state) | `setLaunchSingleTop(true)` + `setRestoreState(true)` + `popUpTo(startId) { saveState = true }` |
 
-The login-to-home one is the classic bug: skip `popUpTo` and the back gesture from home takes the user back to the login screen they just completed.
+The login-to-home case is the classic mistake: skip `popUpTo` and the back gesture from home takes the user back to the login screen they just completed.
 
-The DSL versions of `popUpTo` take a type parameter, which is why I'd write them in new code:
+Write it with the DSL, because it takes a type parameter and survives a route rename:
 
 ```kotlin
 navController.navigate(Home) {
@@ -268,13 +243,19 @@ navController.navigate(Home) {
 }
 ```
 
-That survives a route rename; `popUpTo(R.id.login)` does not.
+Compare `popUpTo(R.id.login)`, which compiles happily after you rename the route and then pops the wrong destination — or nothing at all.
+
+Two more rules I apply:
+
+**`launchSingleTop = true` on anything reachable from more than one place.** Double-tap a card, get two detail screens, press back once, still see the detail screen. That's what `launchSingleTop` prevents.
+
+**`inclusive = false` for "pop back to X, keep X".** This is the difference between returning to a list (keep it) and replacing a login flow (remove it). Getting the flag backwards is invisible until someone presses back.
 
 ---
 
-## Improve #5 — deep links are almost free once routes are typed
+## Deep links
 
-This is the payoff for the `@Serializable` data class: a deep link maps URL segments onto constructor properties.
+Type-safe routes make deep links almost free, because the URL segments map onto constructor properties by name:
 
 ```xml
 <!-- AndroidManifest.xml, inside the activity -->
@@ -298,7 +279,7 @@ fun NavGraphBuilder.postDetailScreen(navController: NavController) {
 }
 ```
 
-`https://locotoinnovations.com/posts/42` now opens `PostDetailNavigation(postId = 42)` — no manual parsing, no `Uri.decode`, no `arguments?.getString("id")`. `basePath` must be absolute, and the route's property names become the path segment names.
+`https://locotoinnovations.com/posts/42` now opens `PostDetailNavigation(postId = 42)`. No manual parsing, no `Uri.decode`, no `arguments?.getString("id")` — and no way for the URL shape and the route to drift apart, because one is derived from the other.
 
 Test it without a browser:
 
@@ -306,11 +287,11 @@ Test it without a browser:
 adb shell am start -a android.intent.action.VIEW -d "https://locotoinnovations.com/posts/42"
 ```
 
-Then press back. If the list screen isn't behind the detail screen, you have no synthetic back stack — that's what deep-link handling on the graph gives you, and it's the difference between "deep links work" and "deep links work in the demo".
+Then press back. If the list screen isn't behind the detail screen, your deep link opened the destination without a synthetic back stack — the difference between "deep links work" and "deep links work in the demo". `android:autoVerify="true"` plus the `pathPrefix` is what makes the link open your app instead of the browser.
 
 ---
 
-## Improve #6 — nested graphs keep features independent
+## Nested graphs
 
 Two destinations don't need a graph. Six destinations across three features do:
 
@@ -334,7 +315,9 @@ A nested graph buys three things: `popUpTo<PostGraph>` clears an entire feature 
 
 ---
 
-## Improve #7 — test the back stack
+## Testing the back stack
+
+The back stack is app behaviour, not plumbing, so it deserves tests. `TestNavHostController` lets you drive the graph without an Activity:
 
 ```kotlin
 @HiltAndroidTest
@@ -358,7 +341,7 @@ class AppNavHostTest {
         composeRule.onNodeWithText("Title: sunt aut facere").performClick()
 
         val route = navController.currentBackStackEntry!!.toRoute<PostDetailNavigation>()
-        assertEquals(1, route.postId)          // typed argument, survive a route rename
+        assertEquals(1, route.postId)          // typed argument, survives a route rename
     }
 
     @Test
@@ -371,11 +354,27 @@ class AppNavHostTest {
 }
 ```
 
-Note what the first test does *not* do: it doesn't assert on a route string like `"PostDetailNavigation"`. With type-safe routes the destination's `route` is the fully-qualified serial name, which is an implementation detail you'd be pinning in a test — `toRoute<T>()` asserts on the argument you actually care about.
+Note what the first test does *not* do: assert on a route string like `"PostDetailNavigation"`. With type-safe routes the destination's `route` is the fully-qualified serial name, which is an implementation detail you'd be pinning in a test. `toRoute<T>()` asserts on the argument you actually care about.
 
-With a `TestNavHostController` you can skip the Activity entirely: `createComposeRule()` + `AppNavHost(navController = testNavController)`, then assert on `currentBackStackEntry` and `previousBackStackEntry` directly. That's the only reliable way to prove a `popUpTo` did what you meant — visually inspecting the back gesture doesn't scale past two screens.
+Once you have this harness, the `popUpTo` cases become trivial to verify — which is exactly the code that's hardest to check by tapping around:
+
+```kotlin
+@Test
+fun `finishing login clears it from the back stack`() {
+    navController.navigate(Home) { popUpTo<Login> { inclusive = true } }
+
+    assertNull(navController.previousBackStackEntry)   // nothing to go back to
+}
+```
 
 ---
+
+## Try it
+
+1. **Convert one route.** Take a `composable("detail/{id}")` you own and turn it into a `@Serializable data class` + `composable<T>()`. Count the `Uri.encode`/`getString` calls that disappear.
+2. **Hoist the graph.** Move your `NavHost` out of the Activity into an `AppNavHost` composable, then write the `TestNavHostController` test above against it.
+3. **Break the back stack.** Navigate from a completed login screen to home without `popUpTo`, press back, and watch the user land on the login screen again. Then fix it.
+4. **Add a deep link.** Point a `navDeepLink<T>(basePath = …)` at your detail route, fire it with `adb shell am start`, and confirm pressing back lands on the list.
 
 ## The checklist I run on every nav graph
 
@@ -394,15 +393,15 @@ With a `TestNavHostController` you can skip the Activity entirely: `createCompos
 
 ## That's the series
 
-Six parts, one small app, and nothing invented for the posts — every bug in this series is one I shipped first.
+Six parts, one small app, and nothing invented for the posts — every trap in this series is one I've hit in production code first.
 
-1. [Hilt in a Real App](/blog/08-hilt-in-a-real-app) — modules, scopes, the KSP trap
+1. [Hilt in a Real App](/blog/08-hilt-in-a-real-app) — the graph: modules, scopes, KSP
 2. [Retrofit in a Real App](/blog/09-retrofit-in-a-real-app) — DTOs, typed errors, interceptors
 3. [Paging 3 in a Real App](/blog/10-paging-3-in-a-real-app) — keys, config, load states
-4. [MVVM in a Real App](/blog/11-mvvm-in-a-real-app) — one source of truth, events, side effects
+4. [MVVM in a Real App](/blog/11-mvvm-in-a-real-app) — one source of truth, events, effects
 5. [Coroutines & Flow in a Real App](/blog/12-coroutines-flow-in-a-real-app) — cancellation, dispatchers, one-shot events
 6. Navigation in a Real App — this post
 
-If you take one thing away: **the interesting bugs are never in the feature code, they're in the seams.** Cancellation at the repository boundary, keys at the paging boundary, arguments at the navigation boundary, effects at the ViewModel boundary. Every part of this series is one of those seams, and every fix was smaller than the bug it removed.
+If you take one thing away: **the interesting problems are never in the feature code, they're in the seams.** Cancellation at the repository boundary, keys at the paging boundary, arguments at the navigation boundary, effects at the ViewModel boundary. Every part of this series is one of those seams, and in each case the technique is smaller than the problem it prevents.
 
 Keep the [Kotlin cheat sheet](/blog/07-kotlin-cheat-sheet) open while you refactor — `mapNotNull`, `getOrPut` and `coerceIn` do a lot of the cleanup for you.

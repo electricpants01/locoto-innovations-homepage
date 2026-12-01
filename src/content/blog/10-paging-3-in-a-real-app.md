@@ -1,6 +1,6 @@
 ---
 title: "Paging 3 in a Real App: Keys, Config and Load States"
-description: "Pagination is where off-by-one bugs go to hide. A line-by-line look at a real PagingSource — the key math that silently breaks, the PagingConfig values nobody sets, and how to turn LoadState into one UiState instead of four branches."
+description: "Learn Paging 3 properly: the key→page mental model, how to keep pagination arithmetic in one place, why refresh jumps to the top, the PagingConfig values that actually matter, and how to turn LoadState into a single UI state you can test."
 date: 2026-12-04
 author: "Christian Torrico"
 image: "https://images.unsplash.com/photo-1484417894907-623942c8ee29?auto=format&fit=crop&w=800&q=80"
@@ -9,14 +9,46 @@ tags: ["Android", "Paging 3", "Pagination", "Kotlin", "Architecture"]
 
 Pagination looks like a solved problem until you watch a real user scroll. Then you find out whether your keys are consistent, whether refresh resets to the right page, and whether an error on page 7 kills the whole list or just the footer.
 
-Part 3 of the [Real Android series](/blog/08-hilt-in-a-real-app). The app is a posts list against `jsonplaceholder`, 5 items per page, a detail screen on tap. Everything below is the real `PagingSource` from that project — then the version I'd ship.
+Part 3 of the [Real Android series](/blog/08-hilt-in-a-real-app). The app is a posts list against `jsonplaceholder`, a page at a time, with a detail screen on tap. Paging 3 does the heavy lifting — but only if you understand what it's asking your `PagingSource` for.
+
+## What you'll learn
+
+- The **key → page** model: what Paging calls, what it passes you, and what you must return
+- Why `prevKey`/`nextKey` must derive from **`params.loadSize`** and nothing else
+- How `getRefreshKey` decides where a pull-to-refresh lands (and why lists jump to the top)
+- The four **`PagingConfig`** values that actually change behaviour — including the one that prevents OOM
+- How to collapse `LoadState` into one sealed UI state instead of four `when` branches
+- How to **test the key math** with `TestPager`, since nobody scrolls to page 12 by hand
+- When the local database should become the source of truth (`RemoteMediator`)
 
 ---
 
-## The paging code, as it exists
+## The mental model: a PagingSource is a function from key to page
+
+Before any code, the model. Paging 3 calls your source three times per list:
+
+| Call | `params.key` | You return |
+|---|---|---|
+| Initial load | `null` | `Page(prevKey = null, nextKey = <next>)` |
+| Append | the last `nextKey` | `Page(prevKey = <back>, nextKey = <further>)` |
+| Prepend | the first `prevKey` | `Page(prevKey = <back>, nextKey = <forward>)` |
+
+The key is **your** type. In this app it's the offset (`0`, `5`, `10`…), which is why the key type is `Int` and the API takes `_start`/`_limit`. Paging never inspects the key — it just remembers the values you handed it and passes them back.
+
+Two invariants make the whole thing work:
+
+1. **`nextKey` is derived from the same quantity that produced this page's start** — not from `data.size`, not from a second constant.
+2. **The key survives refresh** — `getRefreshKey` must return a key that loads a page containing the item the user was looking at.
+
+Break either and you get duplicates, gaps, or a list that jumps to the top on refresh — silently, with no exception and no log.
+
+---
+
+## A first PagingSource
+
+Here's the version that gets a list on screen. It works, and it's the version most tutorials stop at:
 
 ```kotlin
-// ui/screen/list/PostListPagingSource.kt
 class PostListPagingSource(
     private val postService: PostService,
     private val pageSize: Int,
@@ -31,9 +63,9 @@ class PostListPagingSource(
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, PostDto> {
         val start = params.key ?: STARTING_OFFSET
         return try {
-            val posts = withContext(Dispatchers.IO) {
-                postService.fetchPosts(start = start, limit = params.loadSize).map { it.toPostDto() }
-            }
+            val posts = postService.fetchPosts(start = start, limit = params.loadSize)
+                .map { it.toPostDto() }
+
             LoadResult.Page(
                 data = posts,
                 prevKey = if (start == STARTING_OFFSET) null else (start - pageSize).coerceAtLeast(0),
@@ -50,62 +82,34 @@ class PostListPagingSource(
 }
 ```
 
+Wired up by the repository:
+
 ```kotlin
-// PostListRepositoryImpl
 override fun fetchPostsPagination(): Flow<PagingData<PostDto>> =
     Pager(
         config = PagingConfig(
-            pageSize = PAGE_SIZE,                 // 5
-            prefetchDistance = PREFETCH_DISTANCE, // 1
-            initialLoadSize = PAGE_SIZE,
+            pageSize = 5,
+            prefetchDistance = 1,
+            initialLoadSize = 5,
             enablePlaceholders = false,
         ),
-        pagingSourceFactory = { PostListPagingSource(postService = postService, pageSize = PAGE_SIZE) }
+        pagingSourceFactory = { PostListPagingSource(postService, pageSize = 5) }
     ).flow
 ```
 
-Memorise this shape, because it's the shape that *almost* works: it loads, it appends, it looks fine in a demo. Four things are wrong, and three of them only surface in week six.
+Read `load` closely and count the quantities used in the key math: `params.loadSize` for the request, `pageSize` for `prevKey`, `posts.size` for `nextKey`. Three different numbers that happen to agree — today — because `initialLoadSize = PAGE_SIZE` and the API honours `_limit` exactly. The rest of this post is about making that agreement structural instead of accidental.
 
 ---
 
-## The mental model: a PagingSource is a function from key to page
+## One source of truth for the page arithmetic
 
-Before the fixes, the model. Paging 3 asks your source three questions:
+Change any one of those three numbers and the key math silently breaks. Three examples:
 
-| Call | `params.key` | You return |
-|---|---|---|
-| Initial load | `null` | `Page(prevKey = null, nextKey = <next>)` |
-| Append | the last `nextKey` | `Page(prevKey = <back>, nextKey = <further>)` |
-| Prepend | the first `prevKey` | `Page(prevKey = <back>, nextKey = <forward>)` |
+- **Drop `initialLoadSize = PAGE_SIZE`.** The default is `3 × pageSize`, so the first load returns 15 items and `nextKey = 15` — but `prevKey` for that page works out to `15 - 5 = 10`. Prepend lands on a page that overlaps the first one.
+- **Point the app at an API that caps `_limit` at 10.** `posts.size` is 10 while `start` advances by 10, but `prevKey` still subtracts `pageSize`. Duplicates again.
+- **Bump `PAGE_SIZE` to 20 without touching `initialLoadSize`.** Same class of bug, one config line away.
 
-The key is **your** type. Here it's the offset (`0`, `5`, `10`…), which is why the key type is `Int` and the API takes `_start`/`_limit`. Two invariants make the whole thing work:
-
-1. **`nextKey` is derived from the same quantity that produced this page's start** — not from `data.size`, not from a second constant.
-2. **The key survives refresh** — `getRefreshKey` must return a key that loads a page containing the item the user was looking at.
-
-Break either and you get duplicates, gaps, or a list that jumps to the top on refresh. Silently: no exception, no log.
-
----
-
-## Improve #1 — one source of truth for the page arithmetic
-
-Look at the three quantities inside `load`:
-
-```kotlin
-postService.fetchPosts(start = start, limit = params.loadSize)   // uses loadSize
-prevKey = (start - pageSize).coerceAtLeast(0)                    // uses pageSize
-nextKey = start + posts.size                                     // uses data.size
-```
-
-Three different numbers. Today they agree — `PostListRepositoryImpl` sets `initialLoadSize = PAGE_SIZE`, and `jsonplaceholder` honours `_limit` exactly, so `loadSize == pageSize == posts.size` on every page.
-
-That agreement is a coincidence maintained by hand. Change any one of them and the key math breaks silently:
-
-- Drop `initialLoadSize = PAGE_SIZE` → the default is `3 × pageSize`, the first load returns 15 items and `nextKey = 15`, but `prevKey` for that page works out to `15 - 5 = 10`. Prepend lands on a page that overlaps the first one.
-- Point the app at an API that caps `_limit` at 10 → `posts.size` is 10 while `start` advances by 10, but `prevKey` still subtracts `pageSize`. Duplicates again.
-- Someone bumps `PAGE_SIZE` to 20 without touching `initialLoadSize` → same bug class, one config line away.
-
-The fix is to stop keeping three numbers:
+The fix is to stop keeping three numbers. Paging already told you how much it wants — `params.loadSize`:
 
 ```kotlin
 override suspend fun load(params: LoadParams<Int>): LoadResult<Int, PostDto> {
@@ -129,13 +133,15 @@ override suspend fun load(params: LoadParams<Int>): LoadResult<Int, PostDto> {
 }
 ```
 
-There is now exactly one number: `params.loadSize`, the amount Paging actually asked for. Everything else derives from it.
+There is now exactly one number: `params.loadSize`. Everything else derives from it.
 
-The `nextKey` line also changed meaning. `if (posts.size < params.loadSize) null` is the "this is the last page" signal. The original only stopped when the page was completely *empty*, which costs one extra request at the end of every list — and against an API that 404s on an out-of-range offset, it costs you an error footer under a perfectly good list.
+The `nextKey` line also changed meaning. `if (posts.size < params.loadSize) null` is the "this is the last page" signal. Stopping only on a completely *empty* page costs one extra request at the end of every list — and against an API that 404s on an out-of-range offset, it costs you an error footer under a perfectly good list.
+
+Two smaller things in that catch block worth copying: `CancellationException` is rethrown (scrolling away cancels a load, and a cancelled load is not a page error), and the failure is wrapped in a typed error so the footer can decide between "retry" and "you're offline".
 
 ---
 
-## Improve #2 — `getRefreshKey` needs the config, not a constructor copy
+## `getRefreshKey`: refresh must stay where you are
 
 ```kotlin
 override fun getRefreshKey(state: PagingState<Int, PostDto>): Int? {
@@ -145,9 +151,7 @@ override fun getRefreshKey(state: PagingState<Int, PostDto>): Int? {
 }
 ```
 
-The logic is right. The `pageSize` it adds and subtracts is not: it's a constructor parameter duplicating `PagingConfig.pageSize` — a fourth copy of the same number, in a class that can be constructed independently of the config driving it.
-
-`PagingState` already knows the config:
+The logic is right; the `pageSize` it adds and subtracts is a fourth copy of the same number, held in a constructor that can be built with a different value than the `PagingConfig` driving it. `PagingState` already knows the config:
 
 ```kotlin
 override fun getRefreshKey(state: PagingState<Int, PostDto>): Int? {
@@ -158,13 +162,13 @@ override fun getRefreshKey(state: PagingState<Int, PostDto>): Int? {
 }
 ```
 
-Now `PostListPagingSource(postService)` takes one dependency, and the class can't disagree with the `Pager` that created it.
+Now `PostListPagingSource(postService)` takes one dependency and can't disagree with the `Pager` that created it.
 
-What this function does, in case it's still fuzzy: when the user pulls to refresh from item #27, Paging has thrown the pages away and needs to know where to *start again* so item #27 stays on screen. `anchorPosition` is 27, `closestPageToPosition` finds the page it lived in, and `prevKey + pageSize` reconstructs that page's starting key. Return `null` and you silently send the user to the top — which is exactly what happens in most apps where "refresh jumps to the beginning".
+What the function actually does, if it's still fuzzy: when the user pulls to refresh from item #27, Paging has thrown the pages away and needs to know where to *start again* so item #27 stays on screen. `anchorPosition` is 27, `closestPageToPosition` finds the page it lived in, and `prevKey + pageSize` reconstructs that page's starting key. Return `null` and you send the user to the top — which is why so many apps "refresh to the beginning".
 
 ---
 
-## Improve #3 — the `PagingConfig` values nobody sets
+## `PagingConfig`: the values that matter
 
 ```kotlin
 PagingConfig(
@@ -175,7 +179,7 @@ PagingConfig(
 )
 ```
 
-What's *missing* matters more than what's there:
+None of those numbers are wrong, but three defaults are doing important work invisibly:
 
 ```kotlin
 PagingConfig(
@@ -188,34 +192,32 @@ PagingConfig(
 )
 ```
 
-Three deserve a sentence each:
-
 **`maxSize`.** Unset, it's `Int.MAX_VALUE` — every page the user ever scrolls past stays in memory. On an image list that's your OOM fifteen minutes into scrolling. Set it to ten pages and Paging evicts behind you.
 
-**`initialLoadSize` must be a multiple of `pageSize`.** The key math above depends on it, and `3 × pageSize` is the default for a reason: a phone screen shows more than one page, so loading exactly one page guarantees a visible stutter on first paint.
+**`initialLoadSize` must be a multiple of `pageSize`.** The key math above depends on it, and `3 × pageSize` is the default for a good reason: a phone screen shows more than one page, so loading exactly one page guarantees a visible stutter on first paint.
 
-**`enablePlaceholders = false`** is correct here, and it's a UI decision: with placeholders `true`, `items[i]` can be `null` and you must render a skeleton of the right size. With `false`, `itemCount` is only as large as what's loaded — which is what the defensive `posts[index] ?: return@items` line was already assuming.
+**`enablePlaceholders = false`** is a UI decision, not a performance one. With placeholders `true`, `items[i]` can be `null` and you must render a skeleton of the correct size. With `false`, `itemCount` is only as large as what's loaded — which is what a defensive `items[index] ?: return@items` is already assuming.
 
-`pageSize = 5` is also just too small in practice. Every page is a network round trip, so five items means the user hits the loading footer every couple of seconds. 20 is where I start and tune from.
+`pageSize = 5` is also too small in practice: every page is a network round trip, so five items means the user hits the loading footer every couple of seconds. 20 is where I start and tune from.
 
 ---
 
-## Improve #4 — one `UiState`, not four `when` branches
+## From `LoadState` to one `UiState`
 
-This is the real UI cost of Paging, and the project pays it in full:
+Paging exposes three independent load states — `refresh`, `append`, `prepend` — and every paginated screen has to deal with all of them. The version most of us write first is a `when` over the combinations:
 
 ```kotlin
 when {
-    posts.loadState.refresh is LoadState.Loading && posts.itemCount == 0 -> { /* spinner */ }
-    posts.loadState.refresh is LoadState.Error && posts.itemCount == 0 -> { /* error + retry */ }
-    posts.itemCount == 0 && posts.loadState.refresh is LoadState.NotLoading -> { /* empty */ }
+    items.loadState.refresh is LoadState.Loading && items.itemCount == 0 -> { /* spinner */ }
+    items.loadState.refresh is LoadState.Error && items.itemCount == 0 -> { /* error + retry */ }
+    items.itemCount == 0 && items.loadState.refresh is LoadState.NotLoading -> { /* empty */ }
     else -> LazyColumn { /* items */ }
 }
 ```
 
-Four conditions, and every one of them gets repeated in every paginated screen you ever write. The combinations are also subtly wrong in the usual way: a *refresh error while items exist* falls through to `else`, so the user stares at a stale list with no indication that their pull-to-refresh failed.
+It renders, and it has two costs. The conditions get copy-pasted into every paginated screen you write. And one combination is silently missing: a *refresh error while items exist* falls through to `else`, so the user stares at a stale list with no indication that their pull-to-refresh failed.
 
-Map the load states once, then let the screen `when` over a sealed type:
+Map the load state once, then let the screen `when` over a sealed type:
 
 ```kotlin
 // ui/screen/list/ListUiState.kt
@@ -269,8 +271,6 @@ fun PostListScreen(
 }
 ```
 
-And the list itself, where the two details that make this pleasant live:
-
 ```kotlin
 @Composable
 private fun PostList(
@@ -297,11 +297,13 @@ private fun PostList(
 }
 ```
 
-**`items.itemKey { it.id }`** is already in the project, and it's the one line that stops the whole list flickering on refresh. Paging re-emits items when a page reloads; without stable keys Compose rebuilds every row and your scroll position jumps.
+Three details that make this pleasant to use:
+
+**`items.itemKey { it.id }`** is the one line that stops the whole list flickering on refresh. Paging re-emits items when a page reloads; without stable keys Compose rebuilds every row and your scroll position jumps.
 
 **`items::retry`** — a method reference on `LazyPagingItems` retries whichever load failed, refresh or append. Passing that down keeps the retry mechanism inside the Paging layer instead of hoisting an `isRetrying` flag into the ViewModel.
 
-If you're on Material3 1.3+, wrap the content in `PullToRefreshBox`:
+**Pull-to-refresh needs a guard.** On Material3 1.3+, wrap the list in `PullToRefreshBox`:
 
 ```kotlin
 PullToRefreshBox(
@@ -312,22 +314,20 @@ PullToRefreshBox(
 }
 ```
 
-The `itemCount > 0` guard is the part everyone forgets. Drop it and a first launch shows the pull-to-refresh spinner *and* the full-screen spinner at the same time.
+That `itemCount > 0` is the part everyone forgets. Drop it and a first launch shows the pull-to-refresh spinner *and* the full-screen spinner at the same time.
 
 ---
 
-## Improve #5 — test the key math, because nobody clicks that far
+## Test the key math
 
-The bug class in this post is invisible to manual QA: you'd have to scroll to page 12, background the app, and come back. `paging-testing` makes it a unit test:
+The bug class in this post is invisible to manual QA — you'd have to scroll to page 12, background the app, and come back. `paging-testing` turns it into a unit test:
 
 ```kotlin
 class PostListPagingSourceTest {
 
-    private val service = FakePostService(pageSizeCap = 20)
-
     @Test
     fun `append uses loadSize and stops at the last page`() = runTest {
-        val source = PostListPagingSource(service)
+        val source = PostListPagingSource(FakePostService(total = 55))
         val pager = TestPager(config = PagingConfig(pageSize = 20, initialLoadSize = 20), source)
 
         val first = pager.refresh() as LoadResult.Page
@@ -354,13 +354,13 @@ class PostListPagingSourceTest {
 }
 ```
 
-That second test is the one that would have caught the original `nextKey = if (posts.isEmpty()) null` logic: with 55 posts it returns a non-null `nextKey` on the last page, and the list keeps requesting offset 55 forever.
+The second test is the one that catches the `nextKey = if (posts.isEmpty()) null` version: with 55 posts it returns a non-null `nextKey` on the last page, and the list keeps requesting offset 55 forever. `TestPager` runs the source without a `Pager`, a `ViewModel` or a `LazyColumn`, so these execute in milliseconds.
 
 ---
 
-## Improve #6 — when the local database becomes the source of truth
+## When the local database becomes the source of truth
 
-Everything above pages over the network. That's correct until you need offline support, at which point pagination's centre of gravity moves into Room ([Building Offline-First Android Apps with Room](/blog/05-room-offline-first)) and the `PagingSource` becomes a query, not an API call:
+Everything so far pages over the network, which is correct until you need offline support. At that point the centre of gravity moves into Room ([Building Offline-First Android Apps with Room](/blog/05-room-offline-first)) and the `PagingSource` becomes a query instead of an API call:
 
 ```kotlin
 @Dao
@@ -370,11 +370,26 @@ interface PostDao {
 }
 ```
 
-Then a `RemoteMediator` owns the network call: it fetches a page, writes it to Room, and the `PagingSource` re-emits from the database. You keep `RemoteMediator`'s `InitializeAction.LAUNCH_INITIAL_REFRESH` / `SKIP_INITIAL_REFRESH` decision (skip it when the cache is still fresh), and Paging stops caring where the data came from.
+Then a `RemoteMediator` owns the network: it fetches a page, writes it to Room, and the `PagingSource` re-emits from the database. Paging stops caring where data came from, and the UI gets a cache for free.
 
-I won't fake a Room example here — the shape is in the Room post, and doing it properly needs the migration story. But it's worth knowing that a `PagingSource` over a network API is the *simple* version of this, not the final one.
+The decision you make in `RemoteMediator` is `InitializeAction`:
+
+```kotlin
+override suspend fun initialize(): InitializeAction =
+    if (isCacheFresh()) InitializeAction.SKIP_INITIAL_REFRESH
+    else InitializeAction.LAUNCH_INITIAL_REFRESH
+```
+
+That's the whole trick to "open the app offline and still see something": skip the refresh when the cache is fresh, launch it when it isn't, and let Room feed the list either way. Wiring it properly needs the migration story from the Room post, so I'd treat it as the next step rather than the starting point — a `PagingSource` over an API is the simple version of this design, not the final one.
 
 ---
+
+## Try it
+
+1. **Force the bug.** Change `nextKey` back to `if (posts.size == 0) null`, run the second test above, and watch it fail. That's the whole class of pagination bugs in one assertion.
+2. **Shrink the window.** Set `maxSize = 60` with `pageSize = 20`, scroll fast, and confirm the list still behaves — then remove `maxSize` and watch memory grow in the profiler.
+3. **Break refresh.** Pull to refresh at item #30 with `getRefreshKey` returning `null`, then fix it and compare the scroll position.
+4. **Add an empty state.** Point the repository at a query that returns nothing and confirm `ListUiState.Empty` renders instead of a spinner that never stops.
 
 ## The checklist I run on every paged screen
 
@@ -382,11 +397,11 @@ I won't fake a Room example here — the shape is in the Room post, and doing it
 2. `nextKey = null` when `data.size < params.loadSize`, so the last page doesn't re-request forever.
 3. `getRefreshKey` uses `state.config.pageSize` and can reconstruct the anchor page.
 4. `PagingConfig` sets `maxSize`, a `pageSize` of 20+, and `initialLoadSize` as a multiple of `pageSize`.
-5. `catch (e: Exception)` never stands alone — `CancellationException` is rethrown, and IO/HTTP become distinct `LoadResult.Error` values.
+5. `catch (e: Exception)` never stands alone — `CancellationException` is rethrown, and IO/HTTP become distinct errors.
 6. `LoadState` maps to one sealed UI state; refresh errors **and** append errors both get a retry path.
 7. `items.itemKey { it.id }` on every LazyColumn.
 8. Pull-to-refresh guarded with `itemCount > 0`.
 9. `.cachedIn(viewModelScope)` on the `PagingData` flow, so a rotation doesn't refetch 12 pages.
-10. A `TestPager` test for the append/end-of-list boundary — the only way to prove the key math.
+10. A `TestPager` test for the append / end-of-list boundary.
 
-Next: [Part 4 — MVVM in a Real App](/blog/11-mvvm-in-a-real-app), where `PostListViewModel` gets its state machine back.
+Next: [Part 4 — MVVM in a Real App](/blog/11-mvvm-in-a-real-app), where this list gets a ViewModel that owns exactly one thing.

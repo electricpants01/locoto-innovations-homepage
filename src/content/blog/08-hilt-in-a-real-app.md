@@ -1,6 +1,6 @@
 ---
 title: "Hilt in a Real App: Modules, Scopes and the KSP Trap"
-description: "Reading a real Hilt setup line by line — what to keep, what I fixed, and why an @Binds module belongs in a different component than you think. Includes the KSP + Hilt Gradle gotcha that cost me an afternoon."
+description: "Learn Hilt by wiring one real Compose app: the three annotations that carry the whole graph, when to use @Provides vs @Binds, how component lifetimes and scopes actually work, where configuration belongs, and the KSP rule that breaks the build if you get it wrong."
 date: 2026-12-02
 author: "Christian Torrico"
 image: "https://images.unsplash.com/photo-1558494949-ef010cbdcc31?auto=format&fit=crop&w=800&q=80"
@@ -9,15 +9,26 @@ tags: ["Android", "Hilt", "Dependency Injection", "Architecture", "Kotlin"]
 
 Most Hilt tutorials stop at "put `@Inject` on the constructor and it works". That's the 10% you need to ship a demo. The other 90% shows up the first time you have two OkHttp clients, an activity-scoped cache, or a `SavedStateHandle` you can't get into your ViewModel.
 
-This is Part 1 of a six-part series where I take a real, small Android app and dissect it — the code as it actually is, then the version I'd ship. The app fetches posts from a REST API, paginates them, and opens a detail screen. It's a scratch project called `TestDaggerHilt`, about 500 lines: Hilt, type-safe Navigation, Retrofit, Paging 3, Compose.
+This is Part 1 of a six-part series that takes one small Android app and builds it properly, one layer at a time. The app fetches posts from a REST API, paginates them, and opens a detail screen — about 500 lines across Hilt, type-safe Navigation, Retrofit, Paging 3 and Compose. Every snippet below is code from that app, in the form I'd ship it.
 
-If you want the theory first, [Dependency Injection in Android with Hilt](/blog/04-hilt-dependency-injection) covers the fundamentals. This post is about the decisions that theory leaves out.
+If you want the fundamentals first, [Dependency Injection in Android with Hilt](/blog/04-hilt-dependency-injection) covers the concepts. This post is the decisions that the concepts leave out.
+
+## What you'll learn
+
+- The **three annotations** that carry an entire Hilt graph, and what each one actually generates
+- The Gradle rule that makes Hilt's KSP processor run at all — the one behind the most confusing build errors
+- **`@Provides` vs `@Binds`**, and how to tell which one a binding needs in under five seconds
+- How **components and scopes** map to lifetimes, and how to pick one deliberately
+- Where **configuration** (base URLs, timeouts) belongs so it's per-build-type instead of hardcoded
+- How to serve **two `OkHttpClient`s** from one graph with a qualifier
+- How to get a **route argument into a ViewModel** so it survives process death
+- How to **test the graph** instead of mocking around it
 
 ---
 
-## What the project gets right
+## The whole contract in three annotations
 
-Three files carry the whole graph. Nothing else needs to know Hilt exists:
+Hilt's selling point is that a working graph is three files. Everything else in the app keeps using plain constructors.
 
 ```kotlin
 // TestDaggerHiltApplication.kt
@@ -47,106 +58,127 @@ internal class PostListViewModel @Inject constructor(
 
 That's the whole contract:
 
-| Annotation | Placed on | What it buys you |
+| Annotation | Placed on | What it generates |
 |---|---|---|
-| `@HiltAndroidApp` | `Application` | Generates the singleton component — the app-wide graph |
-| `@AndroidEntryPoint` | `Activity` / `Fragment` | Gives that class access to the graph via field injection |
-| `@HiltViewModel` | `ViewModel` | Constructor injection + survives config changes |
-| `@InstallIn(SingletonComponent::class)` | `@Module` | Says *where* the module's bindings live |
+| `@HiltAndroidApp` | `Application` | The `SingletonComponent` — the app-wide graph, created once per process |
+| `@AndroidEntryPoint` | `Activity` / `Fragment` / `View` | A generated `Hilt_MainActivity` that injects fields and can access the graph |
+| `@HiltViewModel` | `ViewModel` | A factory wired into `viewModelScope`, so `hiltViewModel()` in Compose resolves it |
+| `@InstallIn(SingletonComponent::class)` | `@Module` | Which component the module's bindings are installed into |
 
-The `@Inject constructor` on the repository implementations is doing the real work — Hilt walks the dependency chain from `PostListViewModel` → `PostListRepository` → `PostListRepositoryImpl` → `PostService` without a single factory.
+The `@Inject constructor` on the repository implementations does the real work: Hilt walks the chain `PostListViewModel` → `PostListRepository` → `PostListRepositoryImpl` → `PostService` with no factory code anywhere.
+
+Two things this design buys you that are easy to miss. The `Application` class is the only place the framework is anchored, so **tests can swap the whole graph** with one application class. And because bindings are declared with annotations rather than looked up by name, **a missing dependency is a compile error** — not a `NullPointerException` in production six weeks later.
 
 ---
 
-## Improve #1 — the version catalog is part of the architecture
+## Gradle setup: the catalog and the KSP same-scope rule
 
-Here's what `app/build.gradle.kts` looked like:
-
-```kotlin
-plugins {
-    alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.ksp)
-    alias(libs.plugins.hilt)
-    id("org.jetbrains.kotlin.plugin.serialization") version "2.4.21" // ← hardcoded
-}
-```
-
-Four plugins come from the catalog, one arrives with a version string pasted into the module. That's how you end up with a serialization plugin that doesn't match your Kotlin compiler, and you find out three weeks later when `@Serializable` routes stop being generated.
-
-The same file also revealed a duplicated dependency. In `libs.versions.toml`:
+Start with the version catalog. One version per library, declared once — and the serialization plugin tracks the Kotlin version, because it ships as part of the Kotlin release:
 
 ```toml
-kotlinxSerializationJson = "2.10.2"
-kotlinxSerializationJsonVersion = "1.7.3"
-
-kotlinx-serialization-json = { module = "...", version.ref = "kotlinxSerializationJson" }      # never used
-kotlinx-serialization-json-v173 = { module = "...", version.ref = "kotlinxSerializationJsonVersion" }  # the real one
-```
-
-One version per library, declared once:
-
-```toml
+# gradle/libs.versions.toml
 [versions]
 kotlin = "2.2.10"
+ksp = "2.3.14"
+hilt = "2.60.1"
 serialization = "1.9.0"
 
 [libraries]
+hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }
+hilt-compiler = { module = "com.google.dagger:hilt-android-compiler", version.ref = "hilt" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 
 [plugins]
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 ```
 
+Then the rule that matters more than any of the versions. **KSP and Hilt must be declared in the same scope and applied together**, or Hilt's Gradle plugin can't see KSP's task class:
+
 ```kotlin
+// root build.gradle.kts
 plugins {
-    alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.kotlin.serialization)   // same version.ref as Kotlin, always
-    alias(libs.plugins.ksp)
-    alias(libs.plugins.hilt)
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.kotlin.compose) apply false
+    // KSP and Hilt must be declared in this scope and applied together in :app,
+    // otherwise Hilt's Gradle plugin cannot see KSP's task class (google/dagger#3965).
+    alias(libs.plugins.ksp) apply false
+    alias(libs.plugins.hilt) apply false
 }
 ```
 
-The serialization plugin version **must** track the Kotlin version — the plugin is part of the Kotlin release. Pointing it at `version.ref = "kotlin"` makes that automatic.
+```kotlin
+// app/build.gradle.kts
+plugins {
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt)
+    alias(libs.plugins.kotlin.serialization)
+}
 
-While you're in there: the catalog also declared `androidx.navigation3.runtime` and `androidx.navigation3.ui` that nothing ever imported. Dead dependencies don't break the build, they just make every dependency audit noisier.
+dependencies {
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)   // ksp(), not kapt(), not annotationProcessor()
+}
+```
+
+Get the scope rule wrong and you get one of two failures. Either Gradle itself gives up with *"Cannot query the value of task ':app:kspDebugKotlin' property 'classpathSnapshotProperties'"*, or — worse — the build succeeds and every reference to a generated class fails with *"cannot find symbol: Hilt_MainActivity"*. Both mean the same thing: the processor never ran.
+
+If you're still on `kapt`, KSP is roughly 2× faster on a project this size, and it's the path Hilt, Room and kotlinx.serialization all support now. Mixing `kapt` for Hilt and `ksp` for Room in one module is a classic source of "inconsistent database" errors during incremental builds.
 
 ---
 
-## Improve #2 — `@Provides` vs `@Binds`, and why you need both
+## Modules: `@Provides` vs `@Binds`
 
-The app has two modules, and the split is correct. First `NetworkModule` — an `object` full of `@Provides`:
+Hilt has exactly two ways to declare a binding, and the choice is mechanical once you know the rule.
+
+`@Provides` when Hilt can't construct the thing itself — third-party types, builders, primitives, anything with branching logic:
 
 ```kotlin
 @Module
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
 
-    private const val BASE_URL = "https://jsonplaceholder.typicode.com/"
     private const val TIMEOUT_SECONDS = 30L
 
     @Provides
     @Singleton
-    fun provideLoggingInterceptor(): HttpLoggingInterceptor = ...
+    fun provideLoggingInterceptor(): HttpLoggingInterceptor =
+        HttpLoggingInterceptor().apply {
+            level = if (BuildConfig.DEBUG) {
+                HttpLoggingInterceptor.Level.BODY
+            } else {
+                HttpLoggingInterceptor.Level.NONE
+            }
+        }
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(loggingInterceptor: HttpLoggingInterceptor): OkHttpClient = ...
+    fun provideOkHttpClient(loggingInterceptor: HttpLoggingInterceptor): OkHttpClient =
+        OkHttpClient.Builder()
+            .addInterceptor(loggingInterceptor)
+            .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .callTimeout(60, TimeUnit.SECONDS)
+            .build()
 
     @Provides
     @Singleton
-    fun provideRetrofit(okHttpClient: OkHttpClient): Retrofit = ...
+    fun provideRetrofit(okHttpClient: OkHttpClient): Retrofit =
+        Retrofit.Builder()
+            .baseUrl(BuildConfig.BASE_URL)
+            .client(okHttpClient)
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
 
     @Provides
     @Singleton
-    fun providesPostService(retrofit: Retrofit): PostService = retrofit.create<PostService>()
+    fun providePostService(retrofit: Retrofit): PostService = retrofit.create<PostService>()
 }
 ```
 
-`@Provides` is the escape hatch: it tells Hilt *how to build* something it can't construct itself. `OkHttpClient` and `Retrofit` are third-party, built with a builder — there's no constructor to annotate. Correct tool.
-
-Then `PostModule` — an `abstract class` full of `@Binds`:
+`@Binds` when you're only mapping an interface to an implementation. It's an abstract function with no body — no allocation, no factory logic, and the implementation still uses `@Inject constructor` so Hilt sees its own dependencies:
 
 ```kotlin
 @Module
@@ -155,47 +187,39 @@ abstract class PostModule {
 
     @Singleton
     @Binds
-    abstract fun providesPostRepository(repositoryImpl: PostListRepositoryImpl): PostListRepository
+    abstract fun bindsPostListRepository(impl: PostListRepositoryImpl): PostListRepository
 
     @Singleton
     @Binds
-    abstract fun providesPostDetailRepository(repo: PostDetailRepositoryImpl): PostDetailRepository
+    abstract fun bindsPostDetailRepository(impl: PostDetailRepositoryImpl): PostDetailRepository
 }
 ```
 
-`@Binds` is the cheap one: an abstract function that says "when someone asks for this interface, hand them that implementation". No body, no allocation, and the implementation still uses `@Inject constructor`, so Hilt sees its own dependencies.
-
-| Use | When |
+| Situation | Use |
 |---|---|
-| `@Inject constructor` | Your own class with a plain constructor — **no module needed at all** |
-| `@Binds` | Mapping an interface to an implementation (module must be `abstract class`) |
-| `@Provides` | Third-party types, builders, primitives, anything with branching logic |
+| Your own class, plain constructor | `@Inject constructor` — **no module needed at all** |
+| Interface → implementation | `@Binds` (module must be `abstract class` or `interface`) |
+| Third-party type or builder | `@Provides` (`object` module) |
+| Needs a `String`/`Int`/flag | `@Provides` + a qualifier if there's more than one |
+| Needs `if`/`when` to decide the implementation | `@Provides` |
 
-Two slips in that file, both worth fixing:
-
-**Naming.** `providesPostService` sits next to `provideLoggingInterceptor`, `provideOkHttpClient` and `provideRetrofit`. Pick one verb and the file stops looking like two authors wrote it.
-
-**`@Binds` modules must be abstract.** That's why `PostModule` is an `abstract class` while `NetworkModule` is an `object`. If you need both styles in one module, use an `abstract class` with a `companion object` for the `@Provides` functions.
+Two conventions that keep module files readable: **one verb** for every function name (`provide*`/`binds*`, not a mix), and **one style per module** — either an `object` of `@Provides` or an `abstract class` of `@Binds`. If you genuinely need both, use an `abstract class` with a `companion object` holding the `@Provides` functions.
 
 ---
 
-## Improve #3 — "everything is `@Singleton`" is a decision, not a default
+## Scopes and component lifetimes
 
-Count the `@Singleton` annotations: one per `@Provides`, plus both `@Binds`. Every object in the graph is app-scoped.
-
-For this app it's defensible — an OkHttp client, a Retrofit instance and two stateless repositories *should* live as long as the process. But "all singletons" is a smell the moment state enters the picture, because a `@Singleton` repository that caches data now outlives every screen, every logout and every user switch.
-
-The components, in the order you should reach for them:
+A scope is a promise about how long an instance lives. Hilt gives you a fixed set of components, each with a lifetime, and a binding may only be scoped to one of them:
 
 | Component | Lifetime | Typical occupant |
 |---|---|---|
-| `SingletonComponent` | Process | OkHttp, Retrofit, database, `Clock`, dispatchers |
+| `SingletonComponent` | The process | OkHttp, Retrofit, database, `Clock`, dispatchers |
 | `ActivityRetainedComponent` | Until the activity is really gone (survives rotation) | State shared across a nav graph |
 | `ViewModelComponent` | The ViewModel's life | Use cases, screen-scoped state holders |
 | `ActivityComponent` | The activity | Things that touch the activity |
 | `FragmentComponent` / `ViewComponent` | The view | View bindings |
 
-`PostModule` scopes both repositories with `@Singleton`. If `PostListRepositoryImpl` later grows an in-memory cache — and a paginated list is exactly where that happens — the right answer is not `@Singleton`:
+For this app, `@Singleton` on all of it is the correct answer: an `OkHttpClient`, a `Retrofit` instance and two **stateless** repositories should live as long as the process. Stateless is the qualifier — a repository that caches data is a different question entirely, and the answer is usually not `@Singleton`:
 
 ```kotlin
 // Scoped per ViewModel instead of per process: the cache dies with the screen
@@ -209,63 +233,15 @@ abstract class PostModule {
 }
 ```
 
-Two things you get for free when you scope to `ViewModelComponent`: the `@Binds` function no longer needs `@Singleton`, and the binding now *can't* be injected into an activity or service — the compiler enforces the lifetime you intended.
+Two things you get for free when you scope to `ViewModelComponent`: the `@Binds` function no longer needs `@Singleton`, and the binding now *can't* be injected into an activity or a service — the compiler enforces the lifetime you intended.
 
-> **Rule:** scope to the longest-lived thing that's correct, not the shortest one that compiles. `@Singleton` is a promise about memory, not a performance badge.
-
----
-
-## Improve #4 — the KSP trap (this one cost me an afternoon)
-
-The root `build.gradle.kts` carries a comment that deserves to live in a post, because the error it prevents tells you nothing:
-
-```kotlin
-// KSP and Hilt must be declared in the same scope (root) and applied together in :app,
-// otherwise Hilt's Gradle plugin cannot see KSP's task class (google/dagger#3965).
-alias(libs.plugins.ksp) apply false
-alias(libs.plugins.hilt) apply false
-```
-
-Get this wrong and the build fails somewhere deep in Gradle — *"Cannot query the value of task ':app:kspDebugKotlin' property 'classpathSnapshotProperties'"* — or compiles and then reports *"cannot find symbol: Hilt_MainActivity"*, because the processor silently never ran.
-
-The setup that works, every time:
-
-```kotlin
-// root build.gradle.kts
-plugins {
-    alias(libs.plugins.android.application) apply false
-    alias(libs.plugins.kotlin.compose) apply false
-    alias(libs.plugins.ksp) apply false
-    alias(libs.plugins.hilt) apply false
-}
-```
-
-```kotlin
-// app/build.gradle.kts
-plugins {
-    alias(libs.plugins.ksp)
-    alias(libs.plugins.hilt)
-}
-
-dependencies {
-    implementation(libs.hilt.android)
-    ksp(libs.hilt.compiler)   // ksp(), not kapt(), not annotationProcessor()
-}
-```
-
-If you're still on `kapt`: KSP is roughly 2× faster on a project this size, and it's the path Hilt, Room and kotlinx.serialization all support now. Mixing `kapt` for Hilt and `ksp` for Room in one module is a classic source of "inconsistent database" errors during incremental builds.
+> **Rule:** scope to the longest-lived component that's correct, not the shortest one that compiles. `@Singleton` is a promise about memory, not a performance badge.
 
 ---
 
-## Improve #5 — the base URL doesn't belong in a `const`
+## Config from the build, not a `const`
 
-```kotlin
-private const val BASE_URL = "https://jsonplaceholder.typicode.com/"
-```
-
-One URL, inside a DI module, for every build type. Pointing the app at staging means editing Kotlin and rebuilding the graph by hand — and a stray production URL is invisible in review because it looks exactly like the test one.
-
-`buildFeatures { buildConfig = true }` is already enabled in this project, so the fix is two lines:
+A base URL inside a DI module means one URL for every build type: pointing the app at staging requires editing Kotlin, and a production URL is indistinguishable from a test one in review. `BuildConfig` makes it a build concern:
 
 ```kotlin
 // app/build.gradle.kts
@@ -293,13 +269,13 @@ fun provideRetrofit(okHttpClient: OkHttpClient): Retrofit =
         .build()
 ```
 
-Now the URL is part of the build, greppable per variant, and swappable per flavor without touching Kotlin. Add `.callTimeout(60, TimeUnit.SECONDS)` while you're in `provideOkHttpClient` — `connect`/`read`/`write` timeouts don't bound the *total* request, so a server that streams a body slowly can hang a coroutine far longer than you expect.
+Now the URL is greppable per variant and swappable per flavor without touching Kotlin. The `callTimeout` in `provideOkHttpClient` above is part of the same idea: `connect`/`read`/`write` timeouts bound individual socket operations, not the request — a server that streams a body slowly can hold a coroutine far longer than any of those three numbers suggests.
 
 ---
 
-## Improve #6 — two clients, one graph: qualifiers
+## Two clients, one graph: qualifiers
 
-The moment you add auth you need two clients: an unauthenticated one (for the token refresh call) and an authenticated one. Two `OkHttpClient` bindings collide and the error is *"OkHttpClient is bound multiple times"*. A qualifier fixes it in four lines:
+The moment you add auth you need two clients: an unauthenticated one for the token refresh call, and an authenticated one for everything else. Two `OkHttpClient` bindings collide, and Hilt tells you so with *"OkHttpClient is bound multiple times"*. The fix is a qualifier:
 
 ```kotlin
 @Qualifier
@@ -329,27 +305,30 @@ object NetworkModule {
 }
 ```
 
-`@Named("authorized")` works too, but a custom annotation is type-safe: a typo in `@Named` compiles and blows up at the injection site, while a typo in `@AuthorizedClient` fails where you wrote it.
+`@Named("authorized")` works too, but a custom annotation is type-safe: a typo in `@Named` compiles and fails at the injection site, while a typo in `@AuthorizedClient` fails where you wrote it.
 
 ---
 
-## Improve #7 — `@HiltViewModel` + `SavedStateHandle`, and that import
+## Route arguments: `SavedStateHandle.toRoute()`
 
-The project's detail screen does this. It works, but it's the pattern I'd retire:
+There are two ways to get a navigation argument into a ViewModel, and they behave differently on process death.
+
+The one you'll see in most tutorials passes it from the composable:
 
 ```kotlin
-// PostDetailNavigation.kt
 composable<PostDetailNavigation> { backStackEntry ->
     val route = backStackEntry.toRoute<PostDetailNavigation>()
-    val viewmodel: PostDetailViewModel = hiltViewModel()
+    val viewModel: PostDetailViewModel = hiltViewModel()
 
     LaunchedEffect(Unit) {
-        viewmodel.handleEvent(PostDetailEvent.InitContent(postId = route.postId))
+        viewModel.handleEvent(PostDetailEvent.InitContent(postId = route.postId))
     }
 }
 ```
 
-A ViewModel that needs an argument should ask Hilt for it, not wait to be told by the UI:
+It works — until the system kills the process and restores the back stack. The destination recomposes, `LaunchedEffect(Unit)` fires again, and anything you'd accumulated in the ViewModel (page 4 of a list, a half-written comment) is gone, because it lived in memory rather than in `SavedStateHandle`.
+
+Reading the argument in the constructor fixes the ordering, because the ViewModel is created *with* its argument, from saved state:
 
 ```kotlin
 @HiltViewModel
@@ -360,25 +339,25 @@ class PostDetailViewModel @Inject constructor(
 
     private val postId: Int = savedStateHandle.toRoute<PostDetailNavigation>().postId
 
-    init { fetchPost() }
+    init { load() }
 }
 ```
 
-The screen collapses to `composable<PostDetailNavigation> { PostDetailScreen(...) }` with no init dance, and the ViewModel is testable without a Compose runtime. `SavedStateHandle` also survives process death, which a re-firing `LaunchedEffect(Unit)` cannot reproduce correctly. This is the hinge to [Part 6 on Navigation](/blog/13-navigation-in-a-real-app) — we'll return to it.
+The screen collapses to `composable<PostDetailNavigation> { PostDetailRoute(...) }` with no init dance, and — the part that pays off in Part 4 — the ViewModel is constructible in a plain JVM test with `SavedStateHandle(mapOf("postId" to 1))`.
 
-One detail that trips people up when copying this project: the import is
+One detail that trips people up when copying this setup: the import is
 
 ```kotlin
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 ```
 
-from `androidx.hilt:hilt-lifecycle-viewmodel-compose`. Most tutorials still say `androidx.hilt.navigation.compose.hiltViewModel` from `hilt-navigation-compose`. Both exist, the newer artifact is the one to use with Hilt 2.5x + Lifecycle 2.9+, and having both on the classpath is how you get two `hiltViewModel()` overloads that resolve differently than you expect.
+from `androidx.hilt:hilt-lifecycle-viewmodel-compose`. Most tutorials still say `androidx.hilt.navigation.compose.hiltViewModel` from `hilt-navigation-compose`. Both exist; the newer artifact is the one to use with Hilt 2.5x + Lifecycle 2.9+, and having both on the classpath gives you two `hiltViewModel()` overloads that resolve differently than you expect.
 
 ---
 
-## Improve #8 — test the graph instead of mocking it
+## Testing the graph
 
-The project has zero tests, which is the one thing I'd genuinely block a release on. Hilt makes the test you normally skip almost free:
+Hilt makes the test you'd normally skip almost free, because the graph *is* the thing under test:
 
 ```kotlin
 @HiltAndroidTest
@@ -424,21 +403,30 @@ class PostDetailViewModelTest {
 }
 ```
 
-Don't forget `@HiltAndroidTest` needs a `HiltTestApplication` — configure it once in `testInstrumentationRunner`-adjacent instrumentation config, or the test run dies with *"Hilt test, which requires HiltTestApplication, is not allowed to use the default Application"*.
+`@HiltAndroidTest` needs a `HiltTestApplication`, configured once for the test source set — skip it and the run dies with *"Hilt test, which requires HiltTestApplication, is not allowed to use the default Application"*.
 
 ---
+
+## Try it
+
+Four exercises, in order of difficulty. Each one is a variation on something above:
+
+1. **Move a value into the build.** Take the base URL out of `NetworkModule` and into `buildConfigField`, then add a `mock` flavor that points at a local server.
+2. **Add a second client.** Create `@AuthorizedClient` and a `TokenInterceptor` that reads a token from `DataStore`, then inject the authorized client into one API and the plain one into the auth API.
+3. **Change a scope.** Move `PostListRepositoryImpl` to `@ViewModelScoped`, rebuild, and watch which call sites stop compiling — that's the component boundary telling you what it protects.
+4. **Write one test.** Add a `@BindValue` test for `PostDetailViewModel` that asserts it emits `Loading` before `Success`.
 
 ## The checklist I apply to every Hilt module
 
 1. `@HiltAndroidApp` on the `Application`, correctly named in `AndroidManifest.xml`.
 2. Every plugin version comes from the catalog; the serialization plugin tracks `version.ref = "kotlin"`.
 3. `@Inject constructor` by default, `@Binds` for interfaces, `@Provides` only for what you must build.
-4. A module is either an `object` of `@Provides` functions or an `abstract class` of `@Binds` — never a mix.
+4. A module is either an `object` of `@Provides` or an `abstract class` of `@Binds` — never a mix.
 5. Bindings live in the narrowest component that works; a `@Singleton` that isn't obviously stateless gets a comment explaining why.
 6. Configurable values (`BASE_URL`, timeouts, keys) come from `BuildConfig`, never a `const` in a module.
 7. Two bindings of the same type → a real qualifier annotation, not `@Named("string")`.
 8. Navigation arguments arrive via `SavedStateHandle.toRoute()`, not a UI-side `LaunchedEffect`.
 9. At least one `@HiltAndroidTest` per ViewModel, using `@BindValue` or `@UninstallModules`.
-10. `ksp(libs.hilt.compiler)` in the same module that applies both plugins.
+10. `ksp(libs.hilt.compiler)` in the same module that applies both Hilt and KSP.
 
-Next: [Part 2 — Retrofit in a Real App](/blog/09-retrofit-in-a-real-app), where the base URL, the Gson converter and `fetPost` get dealt with properly.
+Next: [Part 2 — Retrofit in a Real App](/blog/09-retrofit-in-a-real-app), where that `PostService` gets a typed error contract and a serializer decision.

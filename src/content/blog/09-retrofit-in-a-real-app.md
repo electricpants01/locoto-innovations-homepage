@@ -1,6 +1,6 @@
 ---
 title: "Retrofit in a Real App: DTOs, Typed Errors and Interceptors"
-description: "The networking layer of a real Compose app, torn apart: why returning List<Post> from your API is a bug, how to map HTTP and IO failures into one sealed type, and the Gson-to-kotlinx.serialization swap that makes it all testable."
+description: "Learn the networking layer of a real Compose app: why an API interface should return Response<T>, how to turn HTTP and IO failures into one sealed result type, wire vs domain models, picking a single serializer, and the interceptors worth writing."
 date: 2026-12-03
 author: "Christian Torrico"
 image: "https://images.unsplash.com/photo-1544197150-b99a580bb7a8?auto=format&fit=crop&w=800&q=80"
@@ -9,14 +9,25 @@ tags: ["Android", "Retrofit", "Networking", "Kotlin", "Architecture"]
 
 Retrofit is the one library almost every Android app has, and the one most apps use at about 30% of its capability. The bare version — an interface with `@GET` and a `suspend fun` — gets you a response body. It does not get you error handling, and the gap between those two things is where production crashes live.
 
-This is Part 2 of the [Real Android series](/blog/08-hilt-in-a-real-app). Same app: a posts list with pagination and a detail screen, talking to `jsonplaceholder.typicode.com`. Part 1 fixed the wiring; this one fixes everything that happens on the wire.
+Part 2 of the [Real Android series](/blog/08-hilt-in-a-real-app). Same app: a posts list with pagination and a detail screen, talking to `jsonplaceholder.typicode.com`. Part 1 wired the dependency graph; this one is everything that happens on the wire.
+
+## What you'll learn
+
+- Why `suspend fun … : List<Post>` is a contract that hides HTTP status codes
+- How to funnel **every** network failure into one `sealed` type the UI can branch on
+- The **three models** every API needs (wire, domain, UI) and what each one is allowed to change
+- How to pick **one** JSON serializer, and the two settings that prevent the most incidents
+- Which **interceptors** are worth writing — logging, auth, retry — and the rules around each
+- How to express a pagination contract inside the interface instead of at every call site
+- How to test the wire with **MockWebServer**, no emulator involved
 
 ---
 
-## The service, as it exists
+## A first Retrofit service
+
+This is the shape you get from the Retrofit docs, and it's a good starting point — three declarations and you're fetching data:
 
 ```kotlin
-// ui/screen/PostService.kt
 interface PostService {
     @GET("posts")
     suspend fun fetchPosts(
@@ -25,51 +36,69 @@ interface PostService {
     ): List<PostRemote>
 
     @GET("posts/{id}")
-    suspend fun fetPost(
-        @Path("id") postId: Int,
-    ): PostRemote
+    suspend fun fetchPost(@Path("id") postId: Int): PostRemote
 }
 ```
 
-Three things wrong here, and only one is cosmetic.
+Retrofit builds the implementation at runtime, `@Query` appends `_start`/`_limit` to the URL, `@Path` substitutes the segment, and `suspend` resumes on your caller's dispatcher. For a first screen that's genuinely all you need.
 
-**1. The typo.** `fetPost` instead of `fetchPost`. It compiles, it works, and it will be copy-pasted into five other services before anyone notices.
-
-**2. The return type hides the HTTP status.** `suspend fun ... : List<PostRemote>` tells Retrofit: *if the call fails, throw*. So a 404, a 500, a timeout and a JSON parse error all arrive as different exception types thrown from a suspend function — and every caller has to remember that.
-
-**3. There is no error contract at all.** Look at how the repository consumes it:
+What this contract leaves out is the *other half* of an HTTP call: the status code. `suspend fun … : List<PostRemote>` says "give me the body or throw", so a 404, a 500, a timeout and a malformed JSON body all arrive as different exception types from a suspend function — and the caller has to remember three things at every call site:
 
 ```kotlin
-// PostListRepositoryImpl
-override suspend fun fetchPosts(): Result<List<PostDto>> = withContext(Dispatchers.IO) {
-    try {
-        Result.success(postService.fetchPosts(start = 1, limit = 10).map { it.toPostDto() })
-    } catch (ex: Exception) {
-        Result.failure(ex)
-    }
+try {
+    val posts = service.fetchPosts(0, 20)
+    // what about 401? 500? offline?
+} catch (e: Exception) {
+    // one bucket for everything
 }
 ```
 
-`Result.failure(ex)` is where error *information* dies. The UI can't tell no-connection (retry quietly) from a 401 (log out) from a 500 (page-level error) — it just knows "failed". That `catch (ex: Exception)` has a second problem we get to in [Part 5](/blog/12-coroutines-flow-in-a-real-app): it also swallows `CancellationException`.
+That `catch` is where error *information* dies. The UI can't tell no-connection (retry quietly) from a 401 (log out) from a 500 (page-level error). The rest of this post is about getting that information back to the screen without leaking Retrofit into your domain layer.
 
 ---
 
-## Improve #1 — ask Retrofit for the whole response
+## Return the whole response
 
-The smallest fix is to take `Response<T>` instead of `T`:
+The smallest step is to take `Response<T>` instead of `T`:
 
 ```kotlin
 @GET("posts/{id}")
 suspend fun fetchPost(@Path("id") postId: Int): Response<PostRemote>
 ```
 
-Nothing throws for an HTTP error now — you get `isSuccessful`, `code()`, `errorBody()` and `headers()`. Only `IOException` remains for transport failures.
+Nothing throws for an HTTP error now. You get `isSuccessful`, `code()`, `errorBody()` and `headers()` — the full picture, including the headers you'll want later for rate limits and caching.
 
-But `Response<T>` leaking into repositories and then into ViewModels is its own smell: your domain layer starts importing `retrofit2.Response` and branching on status codes. Retrofit is an implementation detail. So I convert at the boundary and expose one type to the rest of the app.
+Two more details worth building into the interface at the same time:
+
+```kotlin
+interface PostService {
+
+    @GET("posts")
+    suspend fun fetchPosts(
+        @Query("_start") start: Int = 0,
+        @Query("_limit") limit: Int = 20,
+    ): Response<List<PostRemote>>
+
+    // optional query params: Retrofit OMITS the parameter when the value is null
+    @GET("posts")
+    suspend fun searchPosts(@Query("q") query: String?): Response<List<PostRemote>>
+
+    // endpoints that must not send auth
+    @Headers("${AuthInterceptor.NO_AUTH}: true")
+    @POST("auth/refresh")
+    suspend fun refreshToken(@Body body: RefreshRequest): Response<TokenResponse>
+}
+```
+
+A `null` `@Query` value is omitted from the URL entirely — that's how you build optional filters without string concatenation. And `@Headers` accepts constants, which is what makes the `NO_AUTH` marker in `AuthInterceptor` type-safe instead of a magic string duplicated in two files.
+
+`Response<T>` is still a Retrofit type, though. The moment repositories return it, your domain layer imports `retrofit2.Response` and branches on status codes — the implementation detail has become the API. So convert at the boundary.
 
 ---
 
-## Improve #2 — one sealed result type for every failure
+## One result type for every failure
+
+Four cases cover every network outcome, and each maps to a different product decision:
 
 ```kotlin
 // core/network/ApiResult.kt
@@ -81,8 +110,6 @@ sealed interface ApiResult<out T> {
 }
 ```
 
-Four cases, and each maps to a different product decision:
-
 | Case | Typical cause | What the UI does |
 |---|---|---|
 | `Success` | 2xx | Render |
@@ -92,7 +119,7 @@ Four cases, and each maps to a different product decision:
 | `NetworkError` | Airplane mode, DNS, timeout | Offline banner, quiet retry |
 | `SerializationError` | Contract drift | Telemetry — this one is *always* a bug |
 
-The mapping lives in one place:
+The mapping lives in exactly one function:
 
 ```kotlin
 // core/network/ApiCall.kt
@@ -100,7 +127,7 @@ suspend fun <T : Any> apiCall(block: suspend () -> T): ApiResult<T> =
     try {
         ApiResult.Success(block())
     } catch (e: CancellationException) {
-        throw e                                   // never swallow cancellation
+        throw e                                   // not an error — a signal
     } catch (e: HttpException) {
         ApiResult.HttpError(e.code(), e.response()?.errorBody()?.string())
     } catch (e: IOException) {
@@ -110,13 +137,13 @@ suspend fun <T : Any> apiCall(block: suspend () -> T): ApiResult<T> =
     }
 ```
 
-Two details that matter more than they look:
+Two details matter more than they look:
 
-**`CancellationException` is rethrown first.** `HttpException` and `SerializationException` aren't `IOException`, but a naive `catch (e: Exception)` would still eat cancellation. The ordering is deliberate.
+**`CancellationException` is rethrown first.** `HttpException` and `SerializationException` aren't `IOException`, but a naive `catch (e: Exception)` would still swallow cancellation. The ordering is deliberate — [Part 5](/blog/12-coroutines-flow-in-a-real-app) is entirely about what that one `catch` costs you.
 
-**`errorBody()?.string()` reads a stream.** You can call it exactly once — log it before passing it along and the next reader gets an empty string. Read it once, keep the `String`, log that.
+**`errorBody()?.string()` reads a stream.** You can call it exactly once. Log it before passing it along and the next reader gets an empty string. Read it once, keep the `String`, log that.
 
-The repository becomes boring, which is the goal:
+With that in place, a repository becomes boring — which is the goal:
 
 ```kotlin
 class PostDetailRepositoryImpl @Inject constructor(
@@ -128,8 +155,6 @@ class PostDetailRepositoryImpl @Inject constructor(
 }
 ```
 
-With a tiny `map` so callers never touch the wire model:
-
 ```kotlin
 inline fun <T, R> ApiResult<T>.map(transform: (T) -> R): ApiResult<R> = when (this) {
     is ApiResult.Success -> ApiResult.Success(transform(data))
@@ -139,13 +164,13 @@ inline fun <T, R> ApiResult<T>.map(transform: (T) -> R): ApiResult<R> = when (th
 }
 ```
 
-Notice what disappeared: `withContext(Dispatchers.IO)`. Retrofit's `suspend` functions already run on OkHttp's dispatcher and resume on the caller's — wrapping them is a no-op that makes the code look busy. More on that in Part 5.
+`map` is what keeps `retrofit2.Response` from ever leaving the data layer: callers transform the payload, never the envelope.
 
 ---
 
-## Improve #3 — three models, not one
+## Three models: wire, domain, UI
 
-The project already does the right thing here, and it's worth naming before we touch the serializer:
+The API and the app don't have to agree on a shape, and they shouldn't. Three types do three jobs:
 
 ```kotlin
 // model/PostRemote.kt — the wire model: exactly what the API sends
@@ -156,36 +181,39 @@ data class PostRemote(
     val body: String,
 )
 
+// model/PostDto.kt — what the app agrees on internally
+data class PostDto(val id: Int, val title: String, val body: String)
+
 fun PostRemote.toPostDto(): PostDto = PostDto(id = id, title = title, body = body)
 ```
 
-`userId` exists on the wire and is meaningless to the list screen, so it stops at the mapping. That's the cheapest insurance you can buy: when the backend renames a field or adds `updatedAt`, the blast radius is one function instead of every screen that touched the DTO.
-
 | Model | Lives in | Answers |
 |---|---|---|
-| `PostRemote` | `model/` | What the API sends (nullable fields, `userId`, odd casing) |
+| `PostRemote` | `model/` | What the API sends — nullable fields, `userId`, odd casing |
 | `PostDto` | `model/` | What the app agrees on internally |
 | UI state | ViewModel | What this screen needs right now (`isLoading`, `error`) |
 
-The one thing I'd change in `PostDto` is the sentinel:
+`userId` exists on the wire and is meaningless to the list screen, so it stops at the mapping. That's the cheapest insurance you can buy: when the backend renames a field or adds `updatedAt`, the blast radius is one function instead of every screen that touched the DTO.
+
+One modelling habit to avoid while you're here: **don't represent absence with a fake value.**
 
 ```kotlin
-data class PostDto(val id: Int, val title: String, val body: String) {
-    companion object {
-        val EMPTY = PostDto(id = -1, title = "", body = "")
-    }
-}
+// ✗ id = -1 means "no post" only in the author's head
+val EMPTY = PostDto(id = -1, title = "", body = "")
+
+// ✓ absence is absence, and the compiler makes you handle it
+val post: PostDto?
 ```
 
-`id = -1` is a value that means "no post", and sooner or later some code treats it as a real id. Represent absence with absence — `post: PostDto?` — and let the compiler make you handle it. We fix that properly in [Part 4](/blog/11-mvvm-in-a-real-app).
+Part 4 turns that into a sealed state machine, where `Success(post)` can only exist with a real post.
 
 ---
 
-## Improve #4 — pick one serializer (the project picked two)
+## One serializer
 
-The catalog lists `converter-gson`, and the build also applies `org.jetbrains.kotlin.plugin.serialization`. So the app carries both a reflection-based JSON parser and a codegen one, while `@Serializable` appears nowhere. Two libraries, one job.
+Retrofit needs a converter to turn bytes into objects, and the project has two plumbing options available: the reflection-based `converter-gson` and the compiler-plugin-based `kotlinx-serialization`. Choosing **one** is the whole point — running both means two JSON libraries in the APK doing the same job.
 
-kotlinx.serialization wins here for three reasons: it's compile-time (no reflection, R8-friendly, faster cold start), it's multiplatform if you ever need that, and it fails loudly on unknown keys by default — exactly what you want to learn about *before* production.
+I pick kotlinx.serialization for three reasons: it's compile-time (no reflection, R8-friendly, faster cold start), it's multiplatform if you ever need that, and it fails loudly on unknown keys by default — which is what you want to learn about *before* production.
 
 ```kotlin
 // di/NetworkModule.kt
@@ -219,15 +247,15 @@ data class PostRemote(
 )
 ```
 
-`ignoreUnknownKeys` and `@SerialName` prevent the most production incidents of any two settings in this post. Without the first, adding a field to a response is a breaking change for every shipped client — a decision your backend team should never have to make.
+`ignoreUnknownKeys` and `@SerialName` prevent more production incidents than any other two settings in this post. Without the first, **adding a field to a response is a breaking change for every shipped client** — a decision your backend team should never be forced to make. With it, the server can evolve and old apps keep working.
 
-Then delete `converter-gson` from the catalog. A dependency you don't use is still paid for in build time, method count and CVE scans.
+Remember to remove whichever converter you're not using from your version catalog. A dependency you don't use is still paid for in build time, method count and CVE scans.
 
 ---
 
-## Improve #5 — interceptors do the boring work
+## Interceptors: logging, auth, retry
 
-The project's logging interceptor is already right, and this is the version I copy everywhere:
+Interceptors are where cross-cutting HTTP concerns live, so no repository has to think about them. Start with logging, gated on the build type:
 
 ```kotlin
 @Provides
@@ -242,9 +270,9 @@ fun provideLoggingInterceptor(): HttpLoggingInterceptor =
     }
 ```
 
-`Level.BODY` in release is a data leak: it prints request and response bodies — tokens, PII — into logcat, where any process with log access can read them. Gating on `BuildConfig.DEBUG` is the minimum.
+`Level.BODY` in release is a data leak: it prints request and response bodies — tokens, PII — into logcat, where any process with log access can read them. Gating on `BuildConfig.DEBUG` is the minimum, not paranoia. (`Level.BASIC` still logs URLs, so it isn't a safe release setting either.)
 
-The two I add to every client:
+Auth, written so public endpoints can opt out with the `NO_AUTH` marker declared in the service interface:
 
 ```kotlin
 class AuthInterceptor @Inject constructor(
@@ -268,13 +296,17 @@ class AuthInterceptor @Inject constructor(
 }
 ```
 
+Retry, with the two rules that make it safe:
+
 ```kotlin
 class RetryInterceptor @Inject constructor() : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
+        if (request.method !in RETRYABLE_METHODS) return chain.proceed(request)
+
         var response = chain.proceed(request)
         var attempt = 0
-        while (!response.isSuccessful && response.code in RETRYABLE && attempt < MAX_RETRIES) {
+        while (!response.isSuccessful && response.code in RETRYABLE_CODES && attempt < MAX_RETRIES) {
             response.close()                      // must close before retrying
             Thread.sleep(500L * (1 shl attempt))  // fine on OkHttp's background thread
             attempt++
@@ -284,7 +316,8 @@ class RetryInterceptor @Inject constructor() : Interceptor {
     }
 
     private companion object {
-        val RETRYABLE = setOf(408, 429, 500, 502, 503, 504)
+        val RETRYABLE_METHODS = setOf("GET", "HEAD")
+        val RETRYABLE_CODES = setOf(408, 429, 500, 502, 503, 504)
         const val MAX_RETRIES = 2
     }
 }
@@ -296,46 +329,38 @@ Three rules about interceptors it took me a while to internalise:
 
 **`response.close()` before retrying.** Skip it and OkHttp's connection pool leaks — which presents as "the app randomly stops making requests after ten minutes".
 
-**Never retry non-idempotent calls.** Retrying a `POST` that already created a resource is a duplicate. Gate the interceptor on `GET`/`HEAD` or you'll ship a double-charge bug.
+**Never retry non-idempotent calls.** Retrying a `POST` that already created a resource is a duplicate; that's why the guard above checks the method first. Ship without it and you'll eventually ship a double-charge bug.
 
 ---
 
-## Improve #6 — the pagination contract belongs in the interface
+## Pagination: offsets, cursors and last pages
 
-Offset-based pagination, which is what `jsonplaceholder` supports. Fine for a list, dangerous for a feed: insert a new post at the top and every offset shifts, so page 3 shows items you already saw. Real APIs hand you a cursor (`created_before=<id>`) for exactly this reason — take it when it's offered.
+`jsonplaceholder` supports offset pagination (`_start` / `_limit`), which is the simplest contract to start with — and the one with a known failure mode:
 
-What the interface can do better right now:
+> Insert a new post at the top and every offset shifts by one. Page 3 now shows items you already saw on page 2.
+
+For a feed, prefer a cursor: `created_before=<id>`, or an opaque `nextPageToken`. Same interface, different query shape:
 
 ```kotlin
-interface PostService {
-
-    @GET("posts")
-    suspend fun fetchPosts(
-        @Query("_start") start: Int = 0,
-        @Query("_limit") limit: Int = 20,
-    ): Response<List<PostRemote>>          // status-aware, defaults documented
-
-    @GET("posts/{id}")
-    suspend fun fetchPost(@Path("id") postId: Int): Response<PostRemote>
-
-    // optional query params: Retrofit OMITS the parameter when the value is null
-    @GET("posts")
-    suspend fun searchPosts(@Query("q") query: String?): Response<List<PostRemote>>
-
-    // endpoints that must not send auth
-    @Headers("${AuthInterceptor.NO_AUTH}: true")
-    @POST("auth/refresh")
-    suspend fun refreshToken(@Body body: RefreshRequest): Response<TokenResponse>
-}
+@GET("posts")
+suspend fun postsAfter(@Query("after") cursor: String?, @Query("limit") limit: Int): Response<PostPage>
 ```
 
-Two subtleties worth knowing: a `null` `@Query` value is omitted from the URL entirely — that's how you build optional filters without string concatenation — and `@Headers` accepts constants, which makes the `NO_AUTH` marker type-safe instead of a magic string duplicated in two files.
+```kotlin
+@Serializable
+data class PostPage(
+    val items: List<PostRemote>,
+    val nextCursor: String? = null,   // null = last page, no guessing
+)
+```
+
+That `nextCursor` is the detail worth internalising now, because [Part 3](/blog/10-paging-3-in-a-real-app) turns it into a `PagingSource` key. With a cursor, "there are no more pages" is a fact the server tells you. With offsets, it's an inference — you either request one page too many or compare `items.size` against the page size you asked for.
 
 ---
 
-## Improve #7 — test the wire, not the plumbing
+## Test the wire with MockWebServer
 
-The whole point of moving error mapping into `apiCall` is that the network layer becomes testable without an emulator. `MockWebServer` is a few lines of setup:
+Because the error mapping lives in `apiCall`, the network layer becomes testable without an emulator:
 
 ```kotlin
 class PostServiceTest {
@@ -373,9 +398,16 @@ class PostServiceTest {
 }
 ```
 
-Those two tests cover what actually breaks: status mapping and query serialization. Neither needs Hilt, Compose or a database.
+Those two tests cover what actually breaks: status mapping and query serialization. Neither needs Hilt, Compose or a database — and because they run on the JVM, they're the cheapest tests in the app.
 
 ---
+
+## Try it
+
+1. **Make one endpoint status-aware.** Change `fetchPost` to return `Response<PostRemote>` and write the `when` that turns 401, 404 and 500 into three different UI messages.
+2. **Add the `ApiResult` boundary.** Wrap that call in `apiCall { }` and delete the `try/catch` from the repository — then re-run the MockWebServer test against a 500.
+3. **Break the contract on purpose.** Add a field to the fake response JSON and confirm your client still parses it (`ignoreUnknownKeys`); then remove that setting and watch the test fail.
+4. **Write a retry rule.** Restrict `RetryInterceptor` to `GET`/`HEAD`, then add a test that a 500 on a `POST` is *not* retried.
 
 ## The checklist I run on every Retrofit layer
 
@@ -390,4 +422,4 @@ Those two tests cover what actually breaks: status mapping and query serializati
 9. `errorBody()` is read exactly once.
 10. At least one `MockWebServer` test per service: a 2xx, a 4xx and a 5xx.
 
-Next: [Part 3 — Paging 3 in a Real App](/blog/10-paging-3-in-a-real-app), where that offset turns into `PagingSource` keys and the off-by-one bugs start.
+Next: [Part 3 — Paging 3 in a Real App](/blog/10-paging-3-in-a-real-app), where `_start`/`_limit` becomes `PagingSource` keys and the arithmetic starts to matter.
