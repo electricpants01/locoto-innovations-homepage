@@ -25,7 +25,7 @@
 - 🛠️ **Skills** — 18 colorful tech badge pills (Kotlin, Jetpack Compose, Firebase, and more)
 - 💼 **Work Experience** — Full timeline of 7 professional roles with highlights and tech tags
 - 🚀 **Projects** — Showcase of key mobile projects
-- ✍️ **Blog** — Integrated with Medium (empty state while articles are being written)
+- ✍️ **Blog** — 7 Kotlin/Android articles (Astro content collections), plus a cheat sheet with PDF + Anki deck downloads
 - 📬 **Contact / CTA** — "Let's Connect" section linked to LinkedIn
 - 📱 **Responsive** — Mobile-first layout that looks great on all screen sizes
 - ⚡ **Fast** — Static site generation via Astro (zero JS by default)
@@ -66,13 +66,29 @@
 │
 ├── public/
 │   ├── favicon.svg
-│   └── favicon.ico
+│   ├── favicon.ico
+│   ├── profile.jpeg
+│   └── downloads/                  # Generated study material (PDF + Anki deck)
+│       ├── kotlin-cheatsheet.pdf
+│       └── kotlin-flashcards-anki.txt
+│
+├── scripts/                        # Build helpers for the downloadable artifacts
+│   ├── kotlin-cheatsheet.html      # Print-friendly source for the PDF
+│   ├── build-kotlin-flashcards.mjs # Generates the Anki TSV deck
+│   └── build-kotlin-downloads.sh   # Runs both, renders the PDF via headless Chrome
 │
 ├── src/
+│   ├── content.config.ts       # Blog collection schema (title, description, date, image, tags)
+│   ├── content/
+│   │   └── blog/               # Markdown posts (07-kotlin-cheat-sheet.md = the new one)
 │   ├── layouts/
 │   │   └── Layout.astro        # Base HTML layout with meta tags & fonts
 │   ├── pages/
-│   │   └── index.astro         # Main homepage (hero, skills, experience, projects, blog)
+│   │   ├── index.astro         # Homepage (hero, skills, experience, projects, recent posts)
+│   │   ├── wpp-policy.astro    # LCT SRL WhatsApp privacy policy
+│   │   └── blog/
+│   │       ├── index.astro     # Blog listing (3-column card grid)
+│   │       └── [...slug].astro # Individual post pages
 │   └── styles/
 │       └── global.css          # Tailwind CSS v4 entry point
 │
@@ -116,6 +132,7 @@ Open your browser at **http://localhost:4321** 🎉
 | `npm run dev` | Start dev server at `localhost:4321` |
 | `npm run build` | Build production site to `./dist/` |
 | `npm run preview` | Preview production build locally |
+| `npm run downloads` | Regenerate the Kotlin cheat sheet PDF + Anki flashcard deck |
 | `npm run astro ...` | Run Astro CLI commands |
 | `npm run astro -- --help` | Get help with Astro CLI |
 
@@ -137,13 +154,14 @@ At the start of any new AI session, read these files to instantly get full conte
 ## 📌 Roadmap / TODO
 
 - [x] ~~Add real GitHub profile URL~~ — set to `https://github.com/electricpairs01`
-- [x] ~~Build blog system~~ — 6 Android engineering articles published
+- [x] ~~Build blog system~~ — 7 Kotlin/Android articles published
+- [x] ~~Kotlin cheat sheet~~ — post + printable PDF + 59-card Anki deck in `public/downloads/`
 - [ ] Add real project links with GitHub repos
 - [ ] Add Open Graph meta tags for social sharing previews
 - [ ] Deploy to Vercel or Netlify
 - [ ] Add mobile hamburger menu
-- [ ] Replace SVG avatar with real profile photo (optional)
-- [ ] Create `/blog` page for full article listings
+- [x] ~~Replace SVG avatar with real profile photo~~ — `/public/profile.jpeg`
+- [x] ~~Create `/blog` page for full article listings~~ — `/blog` + `/blog/[slug]`
 
 ---
 

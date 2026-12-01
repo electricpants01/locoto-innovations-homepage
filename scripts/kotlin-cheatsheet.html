@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Kotlin Cheat Sheet — Christian Torrico</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm 16mm 13mm; }
+
+  * { box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: #1f2328;
+    font-size: 9.5pt;
+    line-height: 1.45;
+    margin: 0;
+  }
+
+  h1 {
+    font-size: 20pt;
+    margin: 0 0 2mm 0;
+    letter-spacing: -0.4pt;
+    color: #0d1117;
+  }
+
+  .subtitle {
+    color: #57606a;
+    font-size: 9pt;
+    margin: 0 0 1mm 0;
+  }
+
+  .rule {
+    height: 3px;
+    background: #0891b2;
+    margin: 3mm 0 5mm 0;
+    border-radius: 2px;
+  }
+
+  h2 {
+    font-size: 11.5pt;
+    margin: 6mm 0 2mm 0;
+    padding-bottom: 1mm;
+    border-bottom: 1px solid #d0d7de;
+    color: #0d1117;
+    break-after: avoid;
+  }
+
+  h2:first-of-type { margin-top: 0; }
+
+  p { margin: 0 0 2mm 0; }
+  ul, ol { margin: 0 0 2mm 0; padding-left: 5mm; }
+  li { margin-bottom: 1mm; }
+
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 8.6pt;
+    background: #f6f8fa;
+    border: 1px solid #e4e8ed;
+    border-radius: 3px;
+    padding: 0 1px;
+  }
+
+  pre {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 8.4pt;
+    line-height: 1.5;
+    background: #f6f8fa;
+    border: 1px solid #e4e8ed;
+    border-left: 3px solid #0891b2;
+    border-radius: 4px;
+    padding: 2.5mm 3mm;
+    margin: 0 0 3mm 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    break-inside: auto;
+    orphans: 3;
+    widows: 3;
+  }
+
+  pre code {
+    background: none;
+    border: 0;
+    padding: 0;
+    font-size: inherit;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 8.6pt;
+    margin: 0 0 3mm 0;
+    break-inside: avoid;
+  }
+
+  th {
+    background: #eff3f6;
+    text-align: left;
+    font-weight: 600;
+    padding: 1.5mm 2mm;
+    border: 1px solid #d0d7de;
+  }
+
+  td {
+    padding: 1.5mm 2mm;
+    border: 1px solid #d0d7de;
+    vertical-align: top;
+  }
+
+  tbody tr:nth-child(even) td { background: #fafbfc; }
+
+  .mnemonic {
+    background: #ecfeff;
+    border: 1px solid #a5f3fc;
+    border-left: 4px solid #0891b2;
+    border-radius: 4px;
+    padding: 3mm;
+    margin: 0 0 4mm 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 8.4pt;
+    line-height: 1.6;
+    break-inside: avoid;
+  }
+
+  .note {
+    background: #fff8e6;
+    border: 1px solid #f0d38c;
+    border-left: 4px solid #d4a017;
+    border-radius: 4px;
+    padding: 2.5mm 3mm;
+    margin: 0 0 3mm 0;
+    font-size: 8.8pt;
+    break-inside: avoid;
+  }
+
+  .warn { color: #b42318; font-weight: 600; }
+  .ok { color: #1a7f37; font-weight: 600; }
+
+  .footer {
+    margin-top: 6mm;
+    padding-top: 2mm;
+    border-top: 1px solid #d0d7de;
+    color: #57606a;
+    font-size: 7.8pt;
+    text-align: center;
+  }
+
+  .cols { column-count: 2; column-gap: 6mm; }
+  .cols > * { break-inside: avoid; }
+</style>
+</head>
+<body>
+
+<h1>Kotlin Cheat Sheet</h1>
+<p class="subtitle">Scope functions, strings, collections and the gotchas that actually bite — Christian Torrico · locotoinnovations.com</p>
+<div class="rule"></div>
+
+<h2>1 · Scope functions</h2>
+
+<table>
+  <thead>
+    <tr><th>Function</th><th>Reference</th><th>Returns</th><th>Use it for</th><th>Verb</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>let</code></td><td><code>it</code></td><td>lambda result</td><td>transform a value; run only if non-null</td><td><b>transform</b></td></tr>
+    <tr><td><code>run</code></td><td><code>this</code></td><td>lambda result</td><td>group calls that produce one result</td><td><b>group</b></td></tr>
+    <tr><td><code>with</code></td><td><code>this</code> (arg)</td><td>lambda result</td><td>you already have the object</td><td><b>operate</b></td></tr>
+    <tr><td><code>apply</code></td><td><code>this</code></td><td><b>the receiver</b></td><td>configure / build an object</td><td><b>configure</b></td></tr>
+    <tr><td><code>also</code></td><td><code>it</code></td><td><b>the receiver</b></td><td>logging, metrics, assertions</td><td><b>log</b></td></tr>
+  </tbody>
+</table>
+
+<div class="mnemonic">
+apply → configure &nbsp;|&nbsp; also → log &nbsp;|&nbsp; let → transform &nbsp;|&nbsp; run → group &nbsp;|&nbsp; with → already have the object<br>
+<span style="color:#57606a">Need the object back? → apply / also. &nbsp; Need a new value? → let / run / with.</span>
+</div>
+
+<pre><code>// let — transform (+ null gate)
+val email = rawInput.let { it.trim().lowercase() }
+user?.let { u -&gt; analytics.track("login", mapOf("id" to u.id)) }
+
+// run — group, return a result
+val greeting = user.run {
+    val name = displayName.ifBlank { "there" }
+    "Hello, $name — ${messages.count { !it.read }} unread"
+}
+
+// with — you already have the object
+val summary = with(order) { "$id · ${items.size} items" }
+
+// apply — configure, receiver comes back
+val intent = Intent(ctx, DetailActivity::class.java).apply {
+    putExtra(EXTRA_ID, id)
+    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+}
+
+// also — side effect, value untouched
+val user = repository.fetch(id)
+    .also { Log.d(TAG, "fetched ${it.id}") }</code></pre>
+
+<div class="note">
+  <b>Never:</b> <code>val x = thing.apply { name = "x" }</code> to transform (the block result is discarded) ·
+  <code>also</code> to compute a return value (it always returns the receiver) ·
+  <code>!!</code> inside a <code>let</code>.
+</div>
+
+<h2>2 · Strings</h2>
+
+<pre><code>// trimming
+val code = """
+    |fun main() { }
+""".trimMargin("|")            // multi-line snippets
+val text = """
+    line one
+    line two
+""".trimIndent()
+
+// splitting
+"a,b,c".split(",")             // [a, b, c]  — vararg delimiters
+"a, b; c".split(", ", "; ")
+"a1b22c".split(Regex("\\d+"))
+file.readText().lines()        // handles \n, \r\n, \r
+
+// the lifesavers — never throw on a missing delimiter
+"Authorization: Bearer abc".substringAfter(": ").substringBefore(" ")  // "Bearer"
+"Authorization: Bearer abc".substringAfterLast(" ")                    // "abc"
+input.substringBefore("/", missingDelimiterValue = "")
+
+// prefix / suffix / replace
+"+591 77712345".removePrefix("+")
+"report.pdf".removeSuffix(".pdf")
+"a-b-c".replace("-", " ")      // "a b c"
+"a-b-c".replaceFirst("-", " ") // "a b-c"
+"a---b".replace(Regex("-+"), "_")
+
+// case-insensitive
+fileName.endsWith(".png", ignoreCase = true)
+fileName.contains("loco", ignoreCase = true)
+
+// blank vs empty
+"   ".isEmpty()   // false      "   ".isBlank()  // true
+"".isEmpty()      // true       "".isBlank()     // true
+
+// pad / repeat
+"42".padStart(5, '0')          // "00042"
+"kotlin".padEnd(10, '.')
+"-".repeat(20)
+
+// ALWAYS OrNull for user input
+val age = input.toIntOrNull() ?: return Invalid("not a number")
+val price = raw.toDoubleOrNull()?.takeIf { it &gt;= 0 } ?: 0.0
+
+// case
+name.lowercase()               // Locale.ROOT — good for codes/keys
+label.replaceFirstChar { it.uppercase() }   // replaces deprecated capitalize()
+
+// formatting
+String.format("%.2f", 12.5)    // JVM ONLY
+buildString { append("Order #").append(id) }   // portable
+
+// regex
+Regex("^\\S+@\\S+\\.\\S+$").matches(input)
+Regex("\\d+").findAll(input).map { it.value }.toList()   // lazy sequence
+"12345".toRegex().matchEntire("12345")
+
+// safe indexing
+s[0]  s.first()  s.last()  s.getOrNull(99)  s.firstOrNull { it.isDigit() }</code></pre>
+
+<h2>3 · Collections — transform</h2>
+
+<pre><code>repos.map { it.name }                   // List&lt;String&gt;
+repos.mapNotNull { it.owner?.login }    // drops nulls in ONE pass, non-null type
+repos.flatMap { it.tags }               // List&lt;List&lt;T&gt;&gt; → List&lt;T&gt;
+
+repos.filter { it.stars &gt; 1_000 }
+repos.filterNot { it.archived }
+feed.filterIsInstance&lt;FeedItem.Post&gt;()  // type filter + smart cast
+
+repos.sortedBy { it.stars }
+repos.sortedByDescending { it.stars }
+repos.sortedWith(
+    compareBy&lt;Repo&gt; { if (it.archived) 1 else 0 }   // Boolean is NOT Comparable
+        .thenByDescending { it.stars }
+)
+
+langs.distinct()
+repos.distinctBy { it.owner?.login }    // keeps the FIRST of each key
+
+(1..10).chunked(3)      // [[1,2,3],[4,5,6],[7,8,9],[10]] — last chunk smaller
+(1..10).windowed(3)     // sliding, step 1, trailing partials dropped
+(1..5).windowed(3, partialWindows = true)
+// [[1,2,3],[2,3,4],[3,4,5],[4,5],[5]]</code></pre>
+
+<h2>4 · Collections — aggregate &amp; group</h2>
+
+<pre><code>repos.groupBy { it.language ?: "unknown" }   // Map&lt;K, List&lt;V&gt;&gt; — keeps source order
+repos.associateBy { it.name }                // Map&lt;K, V&gt; — LAST duplicate wins
+repos.associate { it.name to it.stars }
+val (archived, active) = repos.partition { it.archived }
+names.zip(stars)                             // stops at the SHORTER list
+
+repos.fold(0) { acc, r -&gt; acc + r.stars }    // safe on empty
+repos.reduce { acc, r -&gt; acc + r.stars }     // 💥 UnsupportedOperationException on empty
+(1..5).runningFold(0) { acc, n -&gt; acc + n }  // [0,1,3,6,10,15]  (alias: scan)
+
+repos.sumOf { it.stars }        // the VALUE sum
+repos.maxByOrNull { it.stars }  // the ITEM
+repos.maxOf { it.stars }        // the VALUE
+repos.count { it.archived }
+repos.map { it.stars }.average()             // NaN on empty — check isNaN()
+
+// group + aggregate
+repos.groupBy { it.language ?: "unknown" }
+    .mapValues { (_, list) -&gt; list.sumOf { it.stars } }
+    .toList().sortedByDescending { (_, s) -&gt; s }</code></pre>
+
+<h2>5 · Collections — query</h2>
+
+<pre><code>repos.firstOrNull { it.archived }      // null instead of an exception
+repos.lastOrNull { it.stars &gt; 0 }
+repos.find { it.stars == 0 }           // alias for firstOrNull
+repos.singleOrNull { it.name == "x" }  // null if 0 OR &gt;1 match
+
+repos.any { it.archived }              // short-circuits
+repos.all { it.stars &gt; 0 }
+repos.none { it.name.isBlank() }
+
+repos.indexOfFirst { it.stars &gt; 100 }  // -1 when not found
+repos.indexOfLast { it.archived }      // -1 when not found
+
+take(3)
+drop(3)
+takeLast(2)
+dropLast(2)
+takeWhile { it &lt; 5 }
+dropWhile { it &lt; 5 }
+
+maybeNull?.size ?: 0
+maybeNull.orEmpty()                    // never null, never crashes
+overrides.ifEmpty { defaults }
+list.getOrElse(9) { EMPTY }
+cache.getOrPut(key) { load(key) }      // MutableMap only; inserts immediately
+
+repos.joinToString(", ")
+repos.joinToString(separator = ", ", prefix = "[", postfix = "]",
+                   limit = 3, truncated = "…") { it.name }</code></pre>
+
+<h2>6 · Creating collections</h2>
+
+<pre><code>listOf("a", "b")                  // read-only
+mutableListOf&lt;String&gt;()
+mapOf(1 to "one")
+mutableMapOf&lt;String, Int&gt;()
+setOf("a", "a", "b")              // ["a", "b"] — deduped on construction
+
+listOfNotNull(a, b, c)  // drops nulls, no filter needed
+buildList { add(1); addAll(listOf(2, 3)) }
+buildMap { put("admin", 1); put("dev", 2) }
+
+val empty: List&lt;Repo&gt; = emptyList()   // prefer this to null
+intArrayOf(1, 2, 3)                   // primitives, no boxing
+
+// Prefer List over Array in APIs: arrays are invariant, print as
+// [Ljava.lang.String;@1b6d and don't compare by content with ==.</code></pre>
+
+<h2>7 · Nullability</h2>
+
+<pre><code>name?.length ?: 0                  // safe call + elvis
+name?.let { println("Hi, $it") }   // block runs only when non-null
+item as? Owner                     // null instead of ClassCastException
+if (item is Repo) item.stars       // smart cast
+if (item !is Repo) return
+
+requireNotNull(intent.getStringExtra(EXTRA_ID)) { "missing EXTRA_ID" }
+
+// !! is a crash you scheduled for later — use ?:, if, or requireNotNull
+// smart cast works on local vals and val properties only (not on another class's var)</code></pre>
+
+<h2>8 · Validation &amp; errors</h2>
+
+<pre><code>require(amount &gt; 0) { "amount must be positive" }  // IllegalArgumentException (bad argument)
+check(isOpen) { "account is closed" }              // IllegalStateException (bad state)
+checkNotNull(loadConfig()) { "config not loaded" }
+
+runCatching { Json.decodeFromString&lt;Order&gt;(json) }
+    .onFailure { Log.e(TAG, "parse failed", it) }
+    .getOrElse { Order.EMPTY }
+
+val maybe = runCatching { risky() }.getOrNull()
+error("unsupported type ${type::class.simpleName}")   // IllegalStateException
+
+// ⚠️ in coroutines runCatching swallows CancellationException — rethrow it:
+runCatching { suspendWork() }
+    .onFailure { if (it is CancellationException) throw it }</code></pre>
+
+<h2>9 · Numbers</h2>
+
+<pre><code>progress.coerceIn(0, 100)     // throws if min &gt; max
+count.coerceAtLeast(0)
+page.coerceAtMost(lastPage)
+
+(-3).absoluteValue            // 3  (kotlin.math)
+3.7.roundToInt()              // 4
+3.7.floor()                   // 3.0
+3.2.ceil()                    // 4.0
+
+Int.MAX_VALUE + 1             // -2147483648 — SILENT overflow
+orders.sumOf { it.amount.toLong() }   // widen before big sums</code></pre>
+
+<h2>10 · Ranges</h2>
+
+<pre><code>for (i in 0..size) { }        // ⚠️ includes size — off-by-one
+for (i in 0 until size) { }   // excludes size — usually what you want
+for (i in 0..100 step 5) { }
+for (i in size downTo 0) { }
+
+if (index in list.indices) { }   // safe bounds check
+list.lastIndex                   // size - 1
+'5' in '0'..'9'
+"kot" in "kotlin"                // `in` works on strings (contains)</code></pre>
+
+<h2>11 · Sequences</h2>
+
+<pre><code>(1..1_000_000).asSequence()
+    .filter { it % 2 == 0 }
+    .map { it * it }
+    .take(5)
+    .toList()                    // [4,16,36,64,100] — short-circuits
+
+generateSequence(1) { if (it &lt; 100) it * 2 else null }.toList()
+// [1, 2, 4, 8, 16, 32, 64] — stops when the lambda returns null
+
+val fibs = sequence {
+    var a = 0; var b = 1
+    while (true) { yield(a); val n = a + b; a = b; b = n }
+}
+
+// Rule: &lt;1k elements → plain List. 3+ operators on a big/unbounded
+// collection → asSequence(). A Sequence is single-use.</code></pre>
+
+<h2>12 · Utilities you use every day</h2>
+
+<pre><code>"kotlin" to 2011                  // Pair
+Triple(1, "a", true)
+val (name, year) = pair           // destructuring
+
+input.trim().takeIf { it.isNotBlank() } ?: return   // inline validation
+score.takeUnless { it &lt; 100 }?.let { "🏆" }
+repeat(3) { println("attempt $it") }
+
+val adapter by lazy { RepoAdapter() }    // SYNCHRONIZED by default
+lateinit var viewModel: FeedViewModel    // var, non-null, no primitives
+var counter by Delegates.observable(0) { _, old, new -&gt; log(old, new) }
+var prop by someMap                      // property delegated to a Map
+
+measureTimeMillis { expensive() }
+val (value, elapsed) = measureTimedValue { compute() }
+
+File("data.txt").bufferedReader().use { it.readText() }   // closes on throw
+TODO("wire this to the repository")      // compiles, throws NotImplementedError
+
+val renamed = user.copy(name = "Christian")   // data class: copy/equals/hashCode/componentN
+val (id, displayName) = user                  // componentN → destructuring</code></pre>
+
+<h2>13 · Gotchas worth gold</h2>
+
+<ol>
+  <li><code>apply</code> / <code>also</code> return the <b>receiver</b>. Chain and side-effect only — never transform.</li>
+  <li><code>reduce</code> throws on an empty collection; <code>fold</code> doesn't.</li>
+  <li><code>groupBy</code> keeps source order; <code>associateBy</code> overwrites duplicates (last wins). <code>distinctBy</code> keeps the <b>first</b>.</li>
+  <li><code>zip</code> truncates to the shorter collection — leftovers are dropped silently.</li>
+  <li><code>chunked</code> leaves a smaller last chunk; <code>windowed</code> drops trailing partials unless <code>partialWindows = true</code>.</li>
+  <li><code>mapNotNull</code> &gt; <code>filter { }.map { }</code> — one pass, non-nullable result.</li>
+  <li><code>!!</code> in production is a crash waiting to happen.</li>
+  <li><code>String.format</code> is JVM-only — KMP needs templates or <code>buildString</code>.</li>
+  <li><code>0..size</code> is an off-by-one — use <code>until</code> or <code>indices</code>.</li>
+  <li><code>Boolean</code> is not <code>Comparable</code> — <code>compareBy { it.flagged }</code> won't compile.</li>
+  <li><code>runCatching</code> swallows <code>CancellationException</code> — rethrow it in coroutines.</li>
+  <li>A <code>Sequence</code> is single-use — convert with <code>toList()</code> if you need two passes.</li>
+</ol>
+
+<h2>14 · Where to practice</h2>
+
+<table>
+  <thead>
+    <tr><th>Resource</th><th>Use it for</th><th>Start with</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><b>Exercism — Kotlin track</b><br><code>exercism.org/tracks/kotlin</code></td>
+      <td>Idiomatic style plus free human mentoring on every solution</td>
+      <td>Isogram · RNA Transcription · Matching Brackets · Flatten Array · High Scores · Phone Number</td>
+    </tr>
+    <tr>
+      <td><b>LeetCode</b><br><code>leetcode.com/problemset</code></td>
+      <td>Performance under constraints — filter language = Kotlin, difficulty = Easy</td>
+      <td>Two Sum · Contains Duplicate · Valid Anagram · Group Anagrams · Top K Frequent · Move Zeroes</td>
+    </tr>
+    <tr>
+      <td><b>Official Kotlin docs</b><br><code>kotlinlang.org/docs/getting-started.html</code></td>
+      <td>The reference of record — short pages, no fluff</td>
+      <td>Idioms · Scope functions · Collections overview · Null safety</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="note">
+  <b>Routine that works:</b> 1 Exercism exercise + 2 community solutions (Mon–Fri) · 2 LeetCode easies + 1 docs page (Saturday) · 10 flashcards daily.
+</div>
+
+<div class="mnemonic" style="margin-top:5mm">
+<span style="color:#57606a">The one line to memorize:</span><br>
+apply → configure &nbsp;&nbsp; also → log &nbsp;&nbsp; let → transform &nbsp;&nbsp; run → group &nbsp;&nbsp; with → already have it
+</div>
+
+<div class="footer">
+  Christian Torrico · Senior Mobile Engineer · <b>locotoinnovations.com/blog</b><br>
+  Companion Anki deck: /downloads/kotlin-flashcards-anki.txt · Kotlin 2.x (JVM / Android)
+</div>
+
+</body>
+</html>

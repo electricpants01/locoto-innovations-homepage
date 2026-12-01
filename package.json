@@ -9,7 +9,8 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "astro": "astro"
+    "astro": "astro",
+    "downloads": "bash scripts/build-kotlin-downloads.sh"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.0",

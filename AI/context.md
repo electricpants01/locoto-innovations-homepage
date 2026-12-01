@@ -34,6 +34,30 @@
 
 ---
 
+### Session 3 — December 1, 2026
+**Goal:** Publish a new blog post from Christian's Kotlin learnings, with a downloadable PDF and flashcards.
+
+**What was accomplished:**
+1. ✅ New post `src/content/blog/07-kotlin-cheat-sheet.md` — "The Kotlin Cheat Sheet I Actually Use: Scope Functions, Strings & Collections" (dated 2026-12-01, tags: Kotlin, Cheat Sheet, Collections, Android, Productivity)
+2. ✅ Rewrote the scope-function table (added "Use it for" + "Verb" columns, mnemonic, decision rules, anti-pattern table) and gave every section runnable snippets
+3. ✅ Covered strings, collection transform/aggregate/query, collection creation, nullability, errors, numbers, ranges, sequences, utilities
+4. ✅ Grew the "gotchas" list from 8 → 12 and fixed three technical inaccuracies in the original notes:
+   - `capitalize()` is deprecated → `replaceFirstChar { it.uppercase() }`
+   - flag sorting: `Boolean` is not `Comparable`, so `compareBy { it.flagged }` does not compile
+   - added the `runCatching` / `CancellationException` coroutine trap
+5. ✅ Created `scripts/kotlin-cheatsheet.html` — print-friendly (light theme, A4) source for the PDF
+6. ✅ Created `scripts/build-kotlin-flashcards.mjs` — generates a 59-card Anki deck (TSV with `#separator:tab`, `#html:true`, `#deck:Kotlin Essentials`)
+7. ✅ Created `scripts/build-kotlin-downloads.sh` — runs the deck generator + renders the PDF with headless Google Chrome (Chrome is required; pandoc/wkhtmltopdf are NOT installed on this machine)
+8. ✅ Added `npm run downloads` to `package.json`
+9. ✅ Generated `public/downloads/kotlin-cheatsheet.pdf` (7 pages, A4) and `public/downloads/kotlin-flashcards-anki.txt`, both linked from the post and served statically
+10. ✅ Updated `README.md`: features, project structure (`scripts/`, `public/downloads/`, `src/content/`, `src/pages/blog/`), commands table, roadmap
+
+**Verification:** `npm run build` passes — 10 pages generated, including `/blog/07-kotlin-cheat-sheet/`. Download links resolve in `dist/downloads/`. Homepage "Recent Posts" now shows the cheat sheet (newest date).
+
+**Decision:** the PDF is generated from a hand-authored print HTML (`scripts/kotlin-cheatsheet.html`) rather than from the built blog page — the blog page is dark-themed with nav/footer, which prints badly and wastes ink. If the cheat sheet content changes, update **both** the post and the HTML source, then run `npm run downloads`.
+
+---
+
 ## Current Project State
 
 ### ✅ Completed
