@@ -51,6 +51,8 @@
 8. ✅ Added `npm run downloads` to `package.json`
 9. ✅ Generated `public/downloads/kotlin-cheatsheet.pdf` (7 pages, A4) and `public/downloads/kotlin-flashcards-anki.txt`, both linked from the post and served statically
 10. ✅ Updated `README.md`: features, project structure (`scripts/`, `public/downloads/`, `src/content/`, `src/pages/blog/`), commands table, roadmap
+11. ✅ Added a **"15. Where to practice"** section to the post and a matching **"14 · Where to practice"** table to the PDF: Exercism Kotlin track (`exercism.org/tracks/kotlin`), LeetCode problemset (`leetcode.com/problemset/`), official Kotlin docs (`kotlinlang.org/docs/getting-started.html`) + links to the Idioms / Scope functions / Collections overview / Null safety pages, each with a suggested exercise list and a weekly routine
+12. ✅ Fixed date rendering: added `timeZone: 'UTC'` to the three `formatDate` helpers (`index.astro`, `blog/index.astro`, `blog/[...slug].astro`) so frontmatter dates no longer display one day early in UTC-negative timezones
 
 **Verification:** `npm run build` passes — 10 pages generated, including `/blog/07-kotlin-cheat-sheet/`. Download links resolve in `dist/downloads/`. Homepage "Recent Posts" now shows the cheat sheet (newest date).
 
