@@ -93,6 +93,11 @@ Indexing `grid[nr][nc]` with `nr in 0 until rows && nc in 0 until cols` as the b
 
 ---
 
+<figure class="diagram">
+  <img src="/images/cp/graph-bfs.svg" alt="A graph coloured by BFS level with the queue order below" loading="lazy" />
+  <figcaption><strong>Fig 1</strong> — BFS visits by level, so the first time a node enters the queue it already holds its final distance. <a href="https://www.cs.usfca.edu/~galles/visualization/BFS.html" target="_blank" rel="noopener noreferrer">Watch it animate</a></figcaption>
+</figure>
+
 ## DFS, iteratively
 
 Recursive DFS is four lines and it's what everyone writes first. It also dies with `StackOverflowError` somewhere around 10⁵ frames — which is most problems with `n` up to 10⁵. Write the explicit stack version:
@@ -218,6 +223,11 @@ On a **dense graph** (`E ≈ V²`), the `O(V²)` array-based Dijkstra beats the 
 
 ---
 
+<figure class="diagram">
+  <img src="/images/cp/graph-dijkstra.svg" alt="Weighted graph with settled distances, a dashed edge improving node 3 from 8 to 3" loading="lazy" />
+  <figcaption><strong>Fig 2</strong> — relaxing <code>1 → 3</code>: <code>dist[1] + 5 = 8</code> beats the direct <code>dist[2] + 8 = 9</code>, so <code>dist[3]</code> drops to 8 and a stale entry is left in the queue. <a href="https://www.cs.usfca.edu/~galles/visualization/Dijkstra.html" target="_blank" rel="noopener noreferrer">Watch it animate</a></figcaption>
+</figure>
+
 ## Floyd-Warshall
 
 All-pairs shortest paths, `O(V³)`, works with **negative edges** (but not negative cycles). `V ≤ 400` is the practical limit.
@@ -248,6 +258,11 @@ fun floyd(n: Int, edges: List<Triple<Int, Int, Int>>): Array<LongArray> {
 For a single source, prefer Dijkstra (`O(E log V)` beats `O(V³)` by a lot). Floyd earns its place when you need distances between *all* pairs, or when a dense graph with `V ≤ 400` makes the constant factor irrelevant.
 
 ---
+
+<figure class="diagram">
+  <img src="/images/cp/floyd-order.svg" alt="A 5 by 5 distance matrix with row and column k highlighted as the intermediate vertex" loading="lazy" />
+  <figcaption><strong>Fig 3</strong> — <code>k</code> is the vertex you are allowed to pass through, so it has to be the outer loop: after pass <code>k</code>, every <code>d[i][j]</code> is the best path using only intermediates <code>0..k</code>.</figcaption>
+</figure>
 
 ## Kruskal (minimum spanning tree)
 
@@ -284,6 +299,11 @@ Kruskal vs Prim:
 For **maximum** spanning tree, negate the weights (or sort descending and keep the same code). For "minimum spanning forest" (multiple components allowed), drop the `used == n - 1` check and just sum every accepted edge.
 
 ---
+
+<figure class="diagram">
+  <img src="/images/cp/mst-kruskal.svg" alt="Five nodes with sorted edges; accepted edges solid green, the cycle-closing edge dashed red" loading="lazy" />
+  <figcaption><strong>Fig 4</strong> — edges in weight order, and the DSU decides in <code>O(α(n))</code> whether an edge joins two components or closes a cycle. <a href="https://www.cs.usfca.edu/~galles/visualization/Kruskal.html" target="_blank" rel="noopener noreferrer">Watch it animate</a></figcaption>
+</figure>
 
 ## LCA with binary lifting
 
@@ -360,6 +380,11 @@ Four details that decide whether this works:
 This assumes a **single tree** (or a forest with a chosen root per component). For LCA on a general graph, use the Euler-tour + sparse-table formulation from Part 2.
 
 ---
+
+<figure class="diagram">
+  <img src="/images/cp/lca-lifting.svg" alt="A tree with depth labels and the 2 to the k ancestors of one node" loading="lazy" />
+  <figcaption><strong>Fig 5</strong> — <code>up[k][v]</code> jumps <code>2^k</code> levels, so equalising depth and climbing to the LCA both take <code>O(log n)</code> instead of walking one parent at a time.</figcaption>
+</figure>
 
 ## Tarjan's SCC
 
@@ -452,6 +477,19 @@ What SCC buys you is the **condensation graph**: collapse each component into a 
 | Tarjan SCC | `O(V + E)` | `O(V)` | **yes** |
 
 ---
+
+## Visualise it
+
+| Tool | What it shows | Link |
+|---|---|---|
+| VisuAlgo · Graph Structures | BFS, DFS, Dijkstra, Prim and Kruskal on a graph you draw | [visualgo.net/en/graphds](https://visualgo.net/en/graphds) |
+| USFCA · BFS | level-by-level traversal with the queue visible | [cs.usfca.edu/…/BFS.html](https://www.cs.usfca.edu/~galles/visualization/BFS.html) |
+| USFCA · DFS | the recursion order, and why an explicit stack gives the same result | [cs.usfca.edu/…/DFS.html](https://www.cs.usfca.edu/~galles/visualization/DFS.html) |
+| USFCA · Dijkstra | relaxation order and the final distances | [cs.usfca.edu/…/Dijkstra.html](https://www.cs.usfca.edu/~galles/visualization/Dijkstra.html) |
+| USFCA · Kruskal | edges accepted or rejected as they are sorted | [cs.usfca.edu/…/Kruskal.html](https://www.cs.usfca.edu/~galles/visualization/Kruskal.html) |
+| CP-Algorithms | reference for Floyd-Warshall, LCA variants, Tarjan/Kosaraju | [cp-algorithms.com](https://cp-algorithms.com/) |
+
+The gap here is **Tarjan's SCC**: VisuAlgo and USFCA animate the traversal but not the low-link values. If you want to see the stack unwind, trace it by hand on a five-node graph — the stack contents after each `dfs` call are the whole trick — or step through it in Python Tutor, which walks the recursion frame by frame.
 
 ## Try it
 
