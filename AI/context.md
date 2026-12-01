@@ -97,6 +97,30 @@
 
 ---
 
+### Session 6 — December 1, 2026
+**Goal:** Write a 5-part **Competitive Programming in Kotlin** series from the user's Spanish CP syllabus (binary search → math → data structures → graphs → DP → strings). Language decision: **English**, matching the rest of the blog.
+
+**Posts created (14–18), date 2026-12-08 → 12-12:**
+1. `14-searching-and-basic-math.md` — lower/upper bound, binary search on the answer (`firstTrue` + `canShip`), fixed/variable sliding windows, `powMod`, gcd/lcm, sieve + SPF, modular inverse (Fermat + extGcd), nCr with factorials, Pascal fallback
+2. `15-data-structures.md` — DSU (union by size, iterative path compression), Fenwick (+ `lowerBound` via binary lifting), iterative + recursive segment tree, **lazy propagation**, sparse table, monotonic stack (next greater, histogram) and deque
+3. `16-graphs.md` — representation, BFS, iterative DFS/flood fill, Dijkstra (lazy deletion), Floyd-Warshall, Kruskal, LCA binary lifting, Tarjan SCC
+4. `17-dynamic-programming.md` — state framework table, 0/1 vs unbounded knapsack (`downTo` vs `..`), subset sum, LIS `O(n log n)` + reconstruction, bitmask TSP, digit DP (loose/tight)
+5. `18-strings.md` — `buildString`, double-modular rolling hash, KMP + prefix function, array-backed trie, bit-trie max XOR, series wrap-up
+
+**Verification (the differentiator):** no `kotlinc` on this machine, but `~/.gradle/caches` has `kotlin-compiler-embeddable-2.2.10.jar` + `kotlin-stdlib-2.2.10.jar` + coroutines + trove4j + annotations, and Java 25. Compile/run harness lives in `/tmp/cpkt` (not committed):
+```
+java -cp <compiler>:<stdlib>:<coroutines>:<script-runtime>:<trove4j>:<annotations> \
+  org.jetbrains.kotlin.cli.jvm.K2JVMCompiler X.kt -d out -cp <stdlib>
+java -cp out:<stdlib> XKt
+```
+Every template was compiled and cross-checked against an independent brute force: BFS vs Floyd, Dijkstra vs Bellman-Ford, Kruskal vs exhaustive spanning trees, LCA vs naive parent walk, Tarjan vs mutual reachability, segment/lazy trees vs plain arrays, hashes vs `substring` equality, KMP vs brute scan, trie vs `Set<String>`, max-XOR vs `O(n²)`, DP vs exhaustive subsets/permutations, digit DP vs a loop over `0..N`. Final result: **all checks passed**. Two harness bugs were found and fixed along the way (Long-vs-Int comparison; undirected adjacency vs directed edge list) — the algorithms themselves needed no changes except `extGcd`, which was rewritten to return a `LongArray` and re-verified.
+
+**Verification of the site:** `npm run build` → **21 pages**; all five routes generated; internal `/blog/*` links (07, 14–18) resolve; post 14 rendered in headless Chrome to confirm tables and long code blocks.
+
+**Note for future sessions:** the CP posts claim "compiled and brute-force checked". If you edit a template, re-run the harness or drop the claim.
+
+---
+
 ## Current Project State
 
 ### ✅ Completed

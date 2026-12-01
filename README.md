@@ -25,7 +25,7 @@
 - 🛠️ **Skills** — 18 colorful tech badge pills (Kotlin, Jetpack Compose, Firebase, and more)
 - 💼 **Work Experience** — Full timeline of 7 professional roles with highlights and tech tags
 - 🚀 **Projects** — Showcase of key mobile projects
-- ✍️ **Blog** — 13 Kotlin/Android articles (Astro content collections), including the 6-part **Real Android** series, plus a cheat sheet with PDF + Anki deck downloads
+- ✍️ **Blog** — 18 articles (Astro content collections): the 6-part **Real Android** series, the 5-part **Competitive Programming in Kotlin** series, and a cheat sheet with PDF + Anki deck downloads
 - 📬 **Contact / CTA** — "Let's Connect" section linked to LinkedIn
 - 📱 **Responsive** — Mobile-first layout that looks great on all screen sizes
 - ⚡ **Fast** — Static site generation via Astro (zero JS by default)
@@ -154,8 +154,9 @@ At the start of any new AI session, read these files to instantly get full conte
 ## 📌 Roadmap / TODO
 
 - [x] ~~Add real GitHub profile URL~~ — set to `https://github.com/electricpairs01`
-- [x] ~~Build blog system~~ — 13 Kotlin/Android articles published
+- [x] ~~Build blog system~~ — 18 articles published
 - [x] ~~Real Android series~~ — 6 parts (Hilt, Retrofit, Paging 3, MVVM, Coroutines/Flow, Navigation) built from the `TestDaggerHilt` sample app
+- [x] ~~Competitive Programming series~~ — 5 parts (search & math, data structures, graphs, DP, strings), every template compiled and brute-force verified
 - [x] ~~Kotlin cheat sheet~~ — post + printable PDF + 59-card Anki deck in `public/downloads/`
 - [ ] Add real project links with GitHub repos
 - [ ] Add Open Graph meta tags for social sharing previews
