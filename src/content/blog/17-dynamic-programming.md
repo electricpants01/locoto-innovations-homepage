@@ -76,6 +76,11 @@ fun knapsack01(weights: IntArray, values: IntArray, capacity: Int): Int {
 
 That one character difference is why these two functions appear side by side in every tutorial, and why people still get it wrong under time pressure.
 
+<figure class="diagram">
+  <img src="/images/cp/knapsack-table.svg" alt="A dp table indexed by item and capacity with the skip and take transitions into one cell" loading="lazy" />
+  <figcaption><strong>Fig 1</strong> — every cell is the max of two lookups: the row above (skip this item) and the row above shifted left by the item's weight (take it). <a href="https://cp-algorithms.com/dynamic_programming/knapsack.html" target="_blank" rel="noopener noreferrer">Reference</a></figcaption>
+</figure>
+
 ## Knapsack: unbounded
 
 Each item can be taken **any number of times** — the coin-change family:
@@ -108,6 +113,11 @@ fun coinChangeMin(coins: IntArray, amount: Int): Int {
 ```
 
 The `amount + 1` sentinel instead of `Int.MAX_VALUE` is deliberate: `dp[a - c] + 1` on `Int.MAX_VALUE` overflows to a negative number and then *wins* the `minOf`. A value you know is unreachable keeps the arithmetic safe.
+
+<figure class="diagram">
+  <img src="/images/cp/knapsack-direction.svg" alt="One-dimensional array iterated backwards for 0/1 knapsack and forwards for unbounded" loading="lazy" />
+  <figcaption><strong>Fig 2</strong> — the same 1D array, two directions. Backwards, <code>dp[c - w]</code> is still last item's value; forwards, it already includes the current item.</figcaption>
+</figure>
 
 ## Subset sum
 
@@ -189,6 +199,11 @@ fun lisSequence(nums: IntArray): IntArray {
 
 ---
 
+<figure class="diagram">
+  <img src="/images/cp/lis-piles.svg" alt="Array 3,1,4,1,5,9,2 with the tails array after each element" loading="lazy" />
+  <figcaption><strong>Fig 3</strong> — patience piles: each element either extends the longest pile or replaces the top of the first pile it fits on. The number of piles is the LIS length; the piles themselves are not the subsequence.</figcaption>
+</figure>
+
 ## Bitmask DP (N ≤ 20)
 
 When the state is "which items have I used", encode the set as an integer: bit `i` set means item `i` is used. `2²⁰ ≈ 10⁶` states, so this is the boundary — at `N = 25` it stops being feasible.
@@ -248,6 +263,11 @@ while (sub > 0) {
 
 ---
 
+<figure class="diagram">
+  <img src="/images/cp/bitmask-lattice.svg" alt="Subset lattice for three items with masks 0 to 7 and one-bit transitions" loading="lazy" />
+  <figcaption><strong>Fig 4</strong> — every mask is a set; the arrows are the transitions that set one more bit. Layered top to bottom, that is also a valid iteration order.</figcaption>
+</figure>
+
 ## Digit DP
 
 Count how many numbers in `[0, N]` satisfy a digit property — "digit sum equals K", "no two adjacent equal digits", "contains the digit 7 exactly twice" — without iterating to `N` (which can be 10¹⁸).
@@ -298,6 +318,11 @@ Swap the accumulator and the property and you solve a whole family: count number
 
 ---
 
+<figure class="diagram">
+  <img src="/images/cp/digit-dp-tree.svg" alt="Digit tree for N = 427 showing the tight spine and the loose branches at each position" loading="lazy" />
+  <figcaption><strong>Fig 5</strong> — at each digit you either pick something smaller than <code>N</code>'s digit (the number becomes loose and the rest is free) or stay tight and continue. Only loose states are memoised.</figcaption>
+</figure>
+
 ## Which pattern is it?
 
 | Problem smells like | Pattern | State |
@@ -322,6 +347,17 @@ Swap the accumulator and the property and you solve a whole family: count number
 | Digit DP | `O(len · states · 10)` | `O(len · states)` | len ≤ 18 |
 
 ---
+
+## Visualise it
+
+| Tool | What it shows | Link |
+|---|---|---|
+| Python Tutor | step through the top-down recursion that generates each table | [pythontutor.com](https://pythontutor.com/) |
+| CP-Algorithms · Knapsack | the 0/1 and unbounded tables side by side, with proofs | [cp-algorithms.com/…/knapsack.html](https://cp-algorithms.com/dynamic_programming/knapsack.html) |
+| CP-Algorithms · LIS | the `O(n log n)` patience version explained formally | [cp-algorithms.com/…/longest_increasing_subsequence.html](https://cp-algorithms.com/dynamic_programming/longest_increasing_subsequence.html) |
+| CP-Algorithms · Intro to DP | states, transitions and complexity, the vocabulary the digit-DP walk uses | [cp-algorithms.com/…/intro-to-dp.html](https://cp-algorithms.com/dynamic_programming/intro-to-dp.html) |
+
+DP has the weakest visualiser coverage of the five posts, and it's worth being blunt about why: a table of numbers isn't a picture. **Figs 1–5 are the visualisation** — the transitions, the loop direction, the lattice and the digit tree — and Python Tutor is the only external tool that helps, because stepping through the recursion is how the state design becomes obvious.
 
 ## Try it
 
