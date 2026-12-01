@@ -241,6 +241,47 @@ function formatDate(date: Date) {
     background-color: #161b22;
   }
 
+  .prose-content :global(figure) {
+    margin: 2rem 0;
+    padding: 1rem;
+    background-color: #0b0f14;
+    border: 1px solid #21262d;
+    border-radius: 0.75rem;
+  }
+
+  .prose-content :global(figure img) {
+    display: block;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+  }
+
+  .prose-content :global(figcaption) {
+    margin-top: 0.75rem;
+    color: #8b949e;
+    font-size: 0.8125rem;
+    line-height: 1.55;
+    text-align: center;
+  }
+
+  .prose-content :global(figcaption strong) {
+    color: #e6edf3;
+    font-weight: 600;
+  }
+
+  .prose-content :global(figcaption code) {
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: 0.8125rem;
+  }
+
+  .prose-content :global(figure a) {
+    white-space: nowrap;
+  }
+
   .prose-content :global(hr) {
     border: none;
     border-top: 1px solid #21262d;

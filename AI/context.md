@@ -121,6 +121,23 @@ Every template was compiled and cross-checked against an independent brute force
 
 ---
 
+### Session 7 — December 1, 2026
+**Goal:** Add illustrations + external visualiser links to the five CP posts (user: "not just the code, so it's easier to visualize").
+
+**Approach:** hand-authored SVG, generated from `scripts/gen-cp-diagrams.py` into `public/images/cp/` (23 files). No matplotlib/graphviz/`dot` on this machine, and inline `<svg>` would have meant 60 lines of markup per figure inside the posts — a generator with shared helpers (`rect`, `txt`, `line`, `path`, `cell`, `row`, `badge`) keeps one palette and one arrow style across the whole series. Palette matches the site (`#0d1117` / `#161b22` / `#22d3ee`) so the figures sit inside the dark theme without a background hack.
+
+**Figures (23):** 14 → binary-search-bounds, sliding-window, pow-bits, sieve-grid · 15 → dsu-union, fenwick-tree, segment-tree, lazy-propagation, monotonic-stack · 16 → graph-bfs, graph-dijkstra, floyd-order, mst-kruskal, lca-lifting · 17 → knapsack-table, knapsack-direction, lis-piles, bitmask-lattice, digit-dp-tree · 18 → rolling-hash, kmp-prefix, trie, bit-trie-xor.
+
+**Markup:** raw `<figure class="diagram">` + `<img loading="lazy">` + `<figcaption>` — works because `@astrojs/markdown-remark` runs `rehypeRaw` with `allowDangerousHtml: true`. New CSS in `src/pages/blog/[...slug].astro` styles `figure`, `figure img`, `figcaption` (and `figcaption code`) inside `.prose-content`.
+
+**Visualiser links:** a `## Visualise it` table before `## Try it` in each post, plus inline "Watch it animate" links in captions. Every URL was `curl -I`'d: 26 checked, **2 were 404 and were replaced** (`cp-algorithms.com/dynamic_programming/digit_dp.html` → `intro-to-dp.html`; `cp-algorithms.com/string/trie.html` → `rabin-karp.html`). `algorithm-visualizer.org` is dead (404) and was dropped. Each table also states what has **no** public visualiser (Fenwick `lowerBound`, sparse tables, monotonic stacks, rolling hash, bit-trie, Tarjan low-links, digit DP) rather than linking something irrelevant.
+
+**Bugs caught while checking the rendered diagrams:** the Dijkstra figure had distances that didn't match its own edge weights (fixed to `9 → 8` via `1 → 3`), and the LIS caption said "length 3" for a sequence whose answer is 4. Both fixed in the generator, then re-verified. Also fixed four label collisions (segment-tree caption over the leaves, knapsack annotations over column 6, a truncated trie legend, the binary-search step label over the `lo` marker).
+
+**Verification:** `python3 scripts/gen-cp-diagrams.py` → 23 files, each parsed with `xml.etree`; contact-sheet screenshots of 12 of them in headless Chrome; `npm run build` → **21 pages**, 23 SVGs copied to `dist/images/cp/`, figure counts per post 4/5/5/5/4, zero missing image references, all 26 external links 200.
+
+---
+
 ## Current Project State
 
 ### ✅ Completed

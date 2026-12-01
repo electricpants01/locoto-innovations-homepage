@@ -25,7 +25,7 @@
 - 🛠️ **Skills** — 18 colorful tech badge pills (Kotlin, Jetpack Compose, Firebase, and more)
 - 💼 **Work Experience** — Full timeline of 7 professional roles with highlights and tech tags
 - 🚀 **Projects** — Showcase of key mobile projects
-- ✍️ **Blog** — 18 articles (Astro content collections): the 6-part **Real Android** series, the 5-part **Competitive Programming in Kotlin** series, and a cheat sheet with PDF + Anki deck downloads
+- ✍️ **Blog** — 18 articles (Astro content collections): the 6-part **Real Android** series, the 5-part **Competitive Programming in Kotlin** series (with 23 generated SVG diagrams and visualiser links), and a cheat sheet with PDF + Anki deck downloads
 - 📬 **Contact / CTA** — "Let's Connect" section linked to LinkedIn
 - 📱 **Responsive** — Mobile-first layout that looks great on all screen sizes
 - ⚡ **Fast** — Static site generation via Astro (zero JS by default)
@@ -68,14 +68,17 @@
 │   ├── favicon.svg
 │   ├── favicon.ico
 │   ├── profile.jpeg
+│   ├── images/
+│   │   └── cp/                     # 23 SVG diagrams for the CP series (generated)
 │   └── downloads/                  # Generated study material (PDF + Anki deck)
 │       ├── kotlin-cheatsheet.pdf
 │       └── kotlin-flashcards-anki.txt
 │
-├── scripts/                        # Build helpers for the downloadable artifacts
+├── scripts/                        # Build helpers for generated assets
 │   ├── kotlin-cheatsheet.html      # Print-friendly source for the PDF
 │   ├── build-kotlin-flashcards.mjs # Generates the Anki TSV deck
-│   └── build-kotlin-downloads.sh   # Runs both, renders the PDF via headless Chrome
+│   ├── build-kotlin-downloads.sh   # Runs both, renders the PDF via headless Chrome
+│   └── gen-cp-diagrams.py          # Generates the CP series SVG diagrams
 │
 ├── src/
 │   ├── content.config.ts       # Blog collection schema (title, description, date, image, tags)
@@ -133,6 +136,7 @@ Open your browser at **http://localhost:4321** 🎉
 | `npm run build` | Build production site to `./dist/` |
 | `npm run preview` | Preview production build locally |
 | `npm run downloads` | Regenerate the Kotlin cheat sheet PDF + Anki flashcard deck |
+| `python3 scripts/gen-cp-diagrams.py` | Regenerate the 23 SVG diagrams for the CP series |
 | `npm run astro ...` | Run Astro CLI commands |
 | `npm run astro -- --help` | Get help with Astro CLI |
 
