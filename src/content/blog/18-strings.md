@@ -116,6 +116,11 @@ The trade-off: `ULong` is ~3× faster per operation, and it's still probabilisti
 
 ---
 
+<figure class="diagram">
+  <img src="/images/cp/rolling-hash.svg" alt="String abcab with the prefix hash array, the powers array and the substring formula" loading="lazy" />
+  <figcaption><strong>Fig 1</strong> — prefix hashes plus powers turn "hash of any substring" into one subtraction and one multiplication, so comparing two substrings is <code>O(1)</code>.</figcaption>
+</figure>
+
 ## KMP
 
 Pattern search in `O(n + m)`, no backtracking. The whole algorithm is one array: the **prefix function**, `pi[i]` = the length of the longest proper prefix of `s[0..i]` that is also a suffix.
@@ -170,6 +175,11 @@ The prefix function also answers classic questions with no search at all:
 The period trick is worth memorising: `"abcabcabc"` has `pi[8] = 6`, `n - 6 = 3`, and `9 % 3 == 0` — it's `"abc"` three times. `"abcab"` has `pi[4] = 2`, `n - 2 = 3`, `5 % 3 != 0` — not periodic.
 
 ---
+
+<figure class="diagram">
+  <img src="/images/cp/kmp-prefix.svg" alt="ababaca with its prefix function values and borders highlighted" loading="lazy" />
+  <figcaption><strong>Fig 2</strong> — <code>pi[4] = 3</code> because the prefix <code>aba</code> is also the suffix <code>aba</code>. On a mismatch you fall back to <code>pi[k−1]</code>, which is exactly that border.</figcaption>
+</figure>
 
 ## Tries
 
@@ -231,6 +241,11 @@ Four notes:
 
 **A trie is a DAG of prefixes.** Everything else follows: autocomplete (DFS from the prefix node), longest common prefix (walk until a node has two children), distinct prefix count (node count minus one).
 
+<figure class="diagram">
+  <img src="/images/cp/trie.svg" alt="Trie with car, cat and dog, terminal nodes marked and intermediate nodes marking valid prefixes" loading="lazy" />
+  <figcaption><strong>Fig 3</strong> — <code>ca</code> is a node (valid prefix) but not a word; only the green nodes are terminal. <a href="https://www.cs.usfca.edu/~galles/visualization/Trie.html" target="_blank" rel="noopener noreferrer">Watch it animate</a></figcaption>
+</figure>
+
 ### Bit-trie: maximum XOR pair
 
 Same structure, two children instead of 26, bits instead of letters. For "maximise `a[i] xor a[j]`", insert every number as a 31-bit path, then for each number greedily take the opposite bit where it exists:
@@ -279,6 +294,11 @@ fun maxXorPair(nums: IntArray): Int {
 
 ---
 
+<figure class="diagram">
+  <img src="/images/cp/bit-trie-xor.svg" alt="Bit trie with 5 and 3 inserted and the greedy opposite-bit path highlighted" loading="lazy" />
+  <figcaption><strong>Fig 4</strong> — querying with <code>5 = 101</code>: take bit <code>0</code>, then <code>1</code>, and settle for <code>1</code> at the last level where no opposite exists. Result <code>5 xor 3 = 6</code>.</figcaption>
+</figure>
+
 ## Which technique?
 
 | Problem smells like | Technique | Complexity |
@@ -304,6 +324,18 @@ A warning on the last row: distinct substrings via hashing is `O(n²)` and colli
 | Bit-trie | — | `O(31)` | `O(31n)` |
 
 ---
+
+## Visualise it
+
+| Tool | What it shows | Link |
+|---|---|---|
+| USFCA · Trie | insert and search with the node path highlighted | [cs.usfca.edu/…/Trie.html](https://www.cs.usfca.edu/~galles/visualization/Trie.html) |
+| Python Tutor | trace `prefixFunction` and watch `k` fall back | [pythontutor.com](https://pythontutor.com/) |
+| CP-Algorithms · String Hashing | the same polynomial hash with the collision analysis | [cp-algorithms.com/…/string-hashing.html](https://cp-algorithms.com/string/string-hashing.html) |
+| CP-Algorithms · KMP | the formal prefix-function proof and all its applications | [cp-algorithms.com/…/prefix-function.html](https://cp-algorithms.com/string/prefix-function.html) |
+| CP-Algorithms · Rabin-Karp | rolling hash used for real pattern matching | [cp-algorithms.com/…/rabin-karp.html](https://cp-algorithms.com/string/rabin-karp.html) |
+
+The honest gap: **there is no public visualiser for rolling hash or the bit-trie.** Fig 1 and Fig 4 above are the clearest explanation of those two, which is why they're in the post rather than in a link list.
 
 ## Try it
 
