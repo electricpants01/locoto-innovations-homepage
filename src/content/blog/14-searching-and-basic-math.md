@@ -98,6 +98,11 @@ val countOf3      = upperBound(sorted, 3) - lowerBound(sorted, 3)   // 2
 
 ---
 
+<figure class="diagram">
+  <img src="/images/cp/binary-search-bounds.svg" alt="Array 1,3,3,5,9 with lo, mid and hi markers, then the halved window" loading="lazy" />
+  <figcaption><strong>Fig 1</strong> — <code>lowerBound(a, 3)</code>: the window halves until <code>lo</code> is the first index whose value is ≥ 3. <a href="https://www.cs.usfca.edu/~galles/visualization/Search.html" target="_blank" rel="noopener noreferrer">Watch it step</a></figcaption>
+</figure>
+
 ## Binary search on the answer
 
 The template that solves half of the "binary search" problems on LeetCode is the same three lines, with `ok` as a black box:
@@ -214,6 +219,11 @@ Two Kotlin-specific notes. `IntArray(128)` is a lookup table with no hashing —
 
 ---
 
+<figure class="diagram">
+  <img src="/images/cp/sliding-window.svg" alt="Fixed window sliding by one and a variable window with left and right pointers" loading="lazy" />
+  <figcaption><strong>Fig 2</strong> — the fixed window subtracts the element that left and adds the one that arrived; the variable window shrinks from the left while the condition still holds.</figcaption>
+</figure>
+
 ## Binary exponentiation
 
 `Math.pow` returns `Double` and loses precision past 2⁵³, so every problem that says "output modulo 10⁹+7" needs this:
@@ -246,6 +256,11 @@ fun powMod(base: Long, exp: Long, mod: Long): Long {
 `e and 1L == 1L` is the Kotlin way to say "exp is odd" — faster than `% 2` and it reads as the bit test it actually is.
 
 ---
+
+<figure class="diagram">
+  <img src="/images/cp/pow-bits.svg" alt="Exponent 13 in binary with the squaring chain b, b2, b4, b8" loading="lazy" />
+  <figcaption><strong>Fig 3</strong> — every bit of the exponent is one squaring of the base; only the bits set to 1 get multiplied into the result.</figcaption>
+</figure>
 
 ## GCD and LCM
 
@@ -350,6 +365,11 @@ Factorization in `O(log n)` per query, for `O(n log log n)` of setup. If a probl
 
 ---
 
+<figure class="diagram">
+  <img src="/images/cp/sieve-grid.svg" alt="Numbers 1 to 50 with composites struck out and primes highlighted" loading="lazy" />
+  <figcaption><strong>Fig 4</strong> — the sieve up to 50: multiples of 2, 3 and 5 are crossed out, and nothing above 7 needs to start a new crossing. <a href="https://cp-algorithms.com/algebra/sieve-of-eratosthenes.html" target="_blank" rel="noopener noreferrer">Reference</a></figcaption>
+</figure>
+
 ## Modular inverse
 
 You need `a⁻¹ mod m` whenever you divide under a modulus — which is every combinatorics problem that says "modulo 10⁹+7".
@@ -451,6 +471,18 @@ fun pascal(n: Int, mod: Long): Array<LongArray> {
 | Pascal triangle | `O(n²)` | `O(1)` | no inverse needed |
 
 ---
+
+## Visualise it
+
+| Tool | What it shows | Link |
+|---|---|---|
+| USFCA · Binary Search | animated `lo` / `mid` / `hi` on any array you type in | [cs.usfca.edu/…/Search.html](https://www.cs.usfca.edu/~galles/visualization/Search.html) |
+| VisuAlgo · Binary Search Tree | the ordered structure `lowerBound` assumes | [visualgo.net/en/bst](https://visualgo.net/en/bst) |
+| VisuAlgo · Sorting | why the sort step before binary search costs `n log n` | [visualgo.net/en/sorting](https://visualgo.net/en/sorting) |
+| Python Tutor | step through `powMod` or extended Euclid frame by frame | [pythontutor.com](https://pythontutor.com/) |
+| CP-Algorithms | text reference for modular arithmetic, fast exponentiation, sieve, nCr | [cp-algorithms.com](https://cp-algorithms.com/) |
+
+One honest gap: **there is no good public visualiser for `nCr mod p`, extended Euclid or the SPF sieve.** Figs 3–4 above are the clearest explanation I know of for those, and CP-Algorithms is the reference to read next.
 
 ## Try it
 
