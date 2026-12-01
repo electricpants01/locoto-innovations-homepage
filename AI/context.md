@@ -60,6 +60,25 @@
 
 ---
 
+### Session 4 — December 1, 2026
+**Goal:** Write a 6-part blog series from a real Android sample app (`~/AndroidStudioProjects/TestDaggerHilt`), improving the code inside each post.
+
+**Reference project (unchanged — decision: leave the project untouched):** `MainActivity.kt`, `TestDaggerHiltApplication.kt`, `di/NetworkModule.kt`, `di/PostModule.kt`, `model/PostDto.kt`, `model/PostRemote.kt`, `ui/screen/PostService.kt`, `ui/screen/list/*` (Navigation, PagingSource, Repository, Screen, ViewModel), `ui/screen/detail/*` (same). Stack: AGP 9.4.1, Kotlin 2.2.10, KSP 2.3.14, Hilt 2.60.1, Compose BOM 2026.02.01, Navigation 2.10.2 (type-safe), Paging 3.5.3, Retrofit 3.0.0, OkHttp 5.5.1, minSdk 24 / compileSdk 37.
+
+**Posts created (all quote the project verbatim, then show improvements):**
+1. `08-hilt-in-a-real-app.md` (2026-12-02) — `@Provides` vs `@Binds`, component scopes, version-catalog hygiene, the KSP + Hilt same-scope trap, `BuildConfig` base URL, qualifiers, `SavedStateHandle.toRoute()`, `@HiltAndroidTest` / `@BindValue`
+2. `09-retrofit-in-a-real-app.md` (2026-12-03) — `Response<T>`, sealed `ApiResult` (Http/Network/Serialization), DTO↔domain mapping, Gson → kotlinx.serialization, auth + retry interceptors, `@Query` null semantics, MockWebServer tests
+3. `10-paging-3-in-a-real-app.md` (2026-12-04) — key math derived only from `params.loadSize`, `getRefreshKey` via `state.config.pageSize`, `PagingConfig` gaps (`maxSize`, `initialLoadSize`), `LoadState` → sealed UI state, `itemKey`, pull-to-refresh, `TestPager`, `RemoteMediator` pointer
+4. `11-mvvm-in-a-real-app.md` (2026-12-05) — one source of truth (deleted the dead `postList` state + second `LazyColumn`), sealed `PostDetailUiState`, `Channel(BUFFERED)` effects consumed once, `@Immutable` stability, JVM ViewModel tests
+5. `12-coroutines-flow-in-a-real-app.md` (2026-12-06) — `catch (Exception)` swallowing `CancellationException`, redundant `withContext(IO)`, `RENDEZVOUS` channel trap, `collectAsStateWithLifecycle`, `stateIn` + `WhileSubscribed(5_000)`, inner-flow `retryWhen`, `runTest` patterns
+6. `13-navigation-in-a-real-app.md` (2026-12-07) — `AppNavHost` hoisted out of `MainActivity`, screens take lambdas not `NavController`, graph-level `Scaffold`, `SavedStateHandle` args, `popUpTo`/`saveState` patterns, typed deep links, nested graphs, `TestNavHostController` + series wrap-up
+
+**Accuracy notes baked into the posts:** the project uses `androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel` (part 1 includes a footnote about the older `androidx.hilt.navigation.compose` import), `compileSdk { version = release(37) }` is AGP 9 DSL, and the catalog carries two kotlinx-serialization versions (2.10.2 unused / 1.7.3 used) — all called out rather than silently "fixed".
+
+**Verification:** `npm run build` → **16 pages**; all six routes generated; scripted check of every internal `/blog/<slug>` link in 08–13 → **0 missing targets**; heading/table/code-block counts checked per post; rendered page 08 in headless Chrome to confirm tables and long code blocks lay out in `.prose-content`.
+
+---
+
 ## Current Project State
 
 ### ✅ Completed
