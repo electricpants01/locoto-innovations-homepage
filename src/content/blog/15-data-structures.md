@@ -91,6 +91,11 @@ Typical uses: counting connected components, cycle detection in an undirected gr
 
 ---
 
+<figure class="diagram">
+  <img src="/images/cp/dsu-union.svg" alt="Two small trees merging, then a path compressed to point at the new root" loading="lazy" />
+  <figcaption><strong>Fig 1</strong> — union attaches the smaller tree under the larger root; the next <code>find</code> rewires every node on the path straight to the root. <a href="https://visualgo.net/en/ufds" target="_blank" rel="noopener noreferrer">Watch it animate</a></figcaption>
+</figure>
+
 ## Fenwick tree (BIT)
 
 For prefix sums with point updates, the Fenwick tree is ~12 lines and beats a segment tree on constant factor. Indexing is **1-based internally** — the classic source of off-by-one pain, so the public API below takes 0-based indices and translates.
@@ -156,6 +161,11 @@ This is how you solve "k-th smallest element with dynamic counts" or "which pref
 
 ---
 
+<figure class="diagram">
+  <img src="/images/cp/fenwick-tree.svg" alt="Eight Fenwick nodes above the array with the ranges each covers, and lowbit jumps 1 to 2 to 4 to 8" loading="lazy" />
+  <figcaption><strong>Fig 2</strong> — each <code>t[i]</code> covers <code>lowbit(i)</code> elements. <code>update</code> walks up (<code>i += i and -i</code>), <code>prefix</code> walks down.</figcaption>
+</figure>
+
 ## Segment tree with point updates
 
 Range query plus point update, `O(log n)` each. The recursive form is the one to memorise because the lazy version is a small edit of it:
@@ -200,6 +210,11 @@ The `4 * n` allocation, the three-case `query` (`disjoint` → identity, `covere
 Swapping `+` for `minOf`/`maxOf` and returning `Long.MAX_VALUE`/`Long.MIN_VALUE` for the disjoint case turns this into a range-min tree — with one caveat: for min/max the identity element must not be a real value, or a disjoint query can win. That's exactly why a sparse table (below) is nicer for static min.
 
 ---
+
+<figure class="diagram">
+  <img src="/images/cp/segment-tree.svg" alt="Eight leaves with parent nodes holding range sums, up to the root 31" loading="lazy" />
+  <figcaption><strong>Fig 3</strong> — leaves are the array, every internal node is the sum of its range. A range query touches <code>O(log n)</code> nodes, not the whole array. <a href="https://visualgo.net/en/segmenttree" target="_blank" rel="noopener noreferrer">Watch it animate</a></figcaption>
+</figure>
 
 ## Lazy propagation
 
@@ -270,6 +285,11 @@ Every lazy bug I've seen is one of these four:
 **`lazy` is additive here, not assignable.** `lazy[node] += delta` composes two pending adds. An "assign value" lazy (set a range to `x`) needs `lazy[node] = x` plus a flag, because you can't distinguish "no pending" from "pending = 0".
 
 ---
+
+<figure class="diagram">
+  <img src="/images/cp/lazy-propagation.svg" alt="A node with a pending plus 5 pushing the update to its two children" loading="lazy" />
+  <figcaption><strong>Fig 4</strong> — the update stops at a fully covered node; <code>lazy</code> is pushed to the children only when a query or update needs to descend.</figcaption>
+</figure>
 
 ## Sparse table (static RMQ)
 
@@ -401,6 +421,11 @@ This is the same idea as Part 1's sliding windows, with a deque replacing the ru
 
 ---
 
+<figure class="diagram">
+  <img src="/images/cp/monotonic-stack.svg" alt="Histogram bars 2,1,5,6,2,3 with the stack holding indices in decreasing height order" loading="lazy" />
+  <figcaption><strong>Fig 5</strong> — the stack keeps only bars that can still become the answer: heights increase from bottom to top, so a shorter bar pops them all.</figcaption>
+</figure>
+
 ## Which structure?
 
 | You need | Constraint | Use |
@@ -429,6 +454,18 @@ A rule that saves time: **if the array is static, try a sparse table before a se
 | Monotonic deque | — | — | `O(n)` total | `O(k)` |
 
 ---
+
+## Visualise it
+
+| Tool | What it shows | Link |
+|---|---|---|
+| VisuAlgo · Union-Find | union, path compression and the component count, animated | [visualgo.net/en/ufds](https://visualgo.net/en/ufds) |
+| VisuAlgo · Segment Tree | build, point update and range query on your own array | [visualgo.net/en/segmenttree](https://visualgo.net/en/segmenttree) |
+| USFCA · Hash tables | why a `lowbit` walk is cheaper than probing a map | [cs.usfca.edu/…/OpenHash.html](https://www.cs.usfca.edu/~galles/visualization/OpenHash.html) |
+| Python Tutor | trace a recursive segment tree build frame by frame | [pythontutor.com](https://pythontutor.com/) |
+| CP-Algorithms | reference for Fenwick, segment tree, sparse table, monotonic stacks | [cp-algorithms.com](https://cp-algorithms.com/) |
+
+Not everything here has a public visualiser: **Fenwick `lowerBound`, sparse tables and monotonic stacks don't** — VisuAlgo has no Fenwick module, so Figs 2, 4 and 5 above are the explanation, with CP-Algorithms for the formal proof of the sparse-table `O(1)` query.
 
 ## Try it
 
